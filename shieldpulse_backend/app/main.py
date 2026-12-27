@@ -1,6 +1,7 @@
 """ShieldPulse Core FastAPI entry point."""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -24,12 +25,24 @@ from app.routers.ws import ws_router
 from app.routers.zones import zones_router
 
 
+logger = logging.getLogger(__name__)
+
+
 def _run_overdue_watchdog_sweep() -> int:
     db = get_session_factory()()
+    total = 0
     try:
-        overdue = process_overdue_check_ins(db)
-        deadman = process_deadman_switch_timeouts(db)
-        return overdue + deadman
+        try:
+            total += process_overdue_check_ins(db)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("Overdue check-in watchdog sweep failed; continuing to Dead-Man sweep.")
+        try:
+            total += process_deadman_switch_timeouts(db)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("Dead-Man switch watchdog sweep failed.")
+        return total
     finally:
         db.close()
 

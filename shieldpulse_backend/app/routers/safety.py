@@ -8,11 +8,12 @@ Endpoints:
 - GET  /api/v1/safety/events
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,6 +53,7 @@ from app.schemas.safety import (
 )
 
 safety_router = APIRouter(prefix="/safety", tags=["Safety & SOS"])
+logger = logging.getLogger(__name__)
 
 _EMERGENCY_EVENT_TYPES = (
     "sos_triggered",
@@ -1015,73 +1017,111 @@ def process_overdue_check_ins(
 
     escalated = 0
     for user_id, started in latest_by_user.items():
-        watchdog_event_id = f"watchdog-{started.id}"
-        already_escalated = db.scalar(
-            select(SafetyEvent.id).where(
-                SafetyEvent.user_id == user_id,
-                SafetyEvent.client_event_id == watchdog_event_id,
-            )
-        )
-        if already_escalated is not None:
-            continue
-
-        newer_event = db.scalar(
-            select(SafetyEvent.id).where(
-                SafetyEvent.user_id == user_id,
-                SafetyEvent.created_at > started.created_at,
-                SafetyEvent.event_type.in_(
-                    (
-                        "check_in_ok",
-                        "check_in_started",
-                        "check_in_overdue",
-                        "sos_triggered",
-                        "sos_resolved",
-                    )
-                ),
-            )
-        )
-        if newer_event is not None:
-            continue
-
-        author = db.get(User, user_id)
-        if author is None or not author.is_active:
-            continue
-
-        _, recipients = _update_user_circle_statuses(
-            db,
-            user_id=user_id,
-            trigger=SAFETY_TRIGGER_CHECK_IN_OVERDUE,
-            scoped_circle_id=started.circle_id,
-        )
-
-        overdue = SafetyEvent(
-            user_id=user_id,
-            circle_id=started.circle_id,
-            client_event_id=watchdog_event_id,
-            event_type="check_in_overdue",
-            safety_status="attention",
-            message="Timed safety check-in deadline passed without response (server watchdog).",
-            is_resolved=False,
-            created_at=cutoff,
-        )
-        db.add(overdue)
         try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            continue
-        db.refresh(overdue)
+            watchdog_event_id = f"watchdog-{started.id}"
+            already_escalated = db.scalar(
+                select(SafetyEvent.id).where(
+                    SafetyEvent.user_id == user_id,
+                    SafetyEvent.client_event_id == watchdog_event_id,
+                )
+            )
+            if already_escalated is not None:
+                continue
 
-        response = _to_response(overdue, author)
-        realtime_hub.broadcast_from_sync(
-            recipients,
-            {
-                "type": "safety.event",
-                "circle_id": overdue.circle_id,
-                "event": response.model_dump(mode="json"),
-            },
-        )
-        escalated += 1
+            newer_event = db.scalar(
+                select(SafetyEvent.id).where(
+                    SafetyEvent.user_id == user_id,
+                    SafetyEvent.created_at > started.created_at,
+                    SafetyEvent.event_type.in_(
+                        (
+                            "check_in_ok",
+                            "check_in_started",
+                            "check_in_cancelled",
+                            "check_in_overdue",
+                            "sos_triggered",
+                            "sos_resolved",
+                        )
+                    ),
+                )
+            )
+            if newer_event is not None:
+                continue
+
+            author = db.get(User, user_id)
+            if author is None or not author.is_active:
+                continue
+
+            # QP-ADV-001: If the user left or was removed from a circle-scoped
+            # check-in's target circle, close the orphaned check-in cleanly so
+            # it never raises 403 and never blocks other users or Dead-Man sweeps.
+            if started.circle_id is not None:
+                active_scoped_membership = db.scalar(
+                    select(CircleMember.id).where(
+                        CircleMember.user_id == user_id,
+                        CircleMember.circle_id == started.circle_id,
+                        CircleMember.status == "active",
+                    )
+                )
+                if active_scoped_membership is None:
+                    closed_orphan = SafetyEvent(
+                        user_id=user_id,
+                        circle_id=None,
+                        client_event_id=watchdog_event_id,
+                        event_type="check_in_cancelled",
+                        safety_status="offline",
+                        message="Timed check-in closed automatically (no longer an active member of target circle).",
+                        is_resolved=True,
+                        created_at=cutoff,
+                    )
+                    db.add(closed_orphan)
+                    try:
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()
+                    continue
+
+            _, recipients = _update_user_circle_statuses(
+                db,
+                user_id=user_id,
+                trigger=SAFETY_TRIGGER_CHECK_IN_OVERDUE,
+                scoped_circle_id=started.circle_id,
+            )
+
+            overdue = SafetyEvent(
+                user_id=user_id,
+                circle_id=started.circle_id,
+                client_event_id=watchdog_event_id,
+                event_type="check_in_overdue",
+                safety_status="attention",
+                message="Timed safety check-in deadline passed without response (server watchdog).",
+                is_resolved=False,
+                created_at=cutoff,
+            )
+            db.add(overdue)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                continue
+            db.refresh(overdue)
+
+            response = _to_response(overdue, author)
+            realtime_hub.broadcast_from_sync(
+                recipients,
+                {
+                    "type": "safety.event",
+                    "circle_id": overdue.circle_id,
+                    "event": response.model_dump(mode="json"),
+                },
+            )
+            escalated += 1
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception(
+                "Overdue check-in escalation failed for user_id=%s; skipping to protect other users.",
+                user_id,
+            )
+            continue
 
     return escalated
 
@@ -1232,75 +1272,106 @@ def process_deadman_switch_timeouts(
 
     triggered = 0
     for hb in armed_rows:
-        elapsed_s = (cutoff - _as_utc(hb.last_heartbeat_at)).total_seconds()
-        if elapsed_s < hb.timeout_seconds:
+        try:
+            last_hb_raw = hb.last_heartbeat_at
+            last_hb_utc = _as_utc(last_hb_raw)
+            elapsed_s = (cutoff - last_hb_utc).total_seconds()
+            if elapsed_s < hb.timeout_seconds:
+                continue
+
+            # QP-ADV-014: Atomic conditional claim prevents duplicate alerts
+            # when multiple workers or overlapping sweeps inspect the same row.
+            claim_result = db.execute(
+                update(DeviceHeartbeat)
+                .where(
+                    DeviceHeartbeat.user_id == hb.user_id,
+                    DeviceHeartbeat.watchdog_armed.is_(True),
+                    DeviceHeartbeat.alert_fired.is_(False),
+                    DeviceHeartbeat.last_heartbeat_at == last_hb_raw,
+                )
+                .values(alert_fired=True)
+            )
+            if claim_result.rowcount != 1:
+                db.rollback()
+                continue
+
+            author = db.get(User, hb.user_id)
+            if author is None or not author.is_active:
+                db.commit()
+                continue
+
+            deadman_event_id = (
+                f"deadman-{hb.user_id}-{int(last_hb_utc.timestamp() * 1_000_000)}"
+            )
+            is_low_battery = (
+                hb.battery_percent is not None and hb.battery_percent <= 5
+            )
+            batt_str = (
+                f"{hb.battery_percent}%"
+                if hb.battery_percent is not None
+                else "unknown"
+            )
+            event_type = (
+                "deadman_battery_loss"
+                if is_low_battery
+                else "deadman_forced_poweroff"
+            )
+            safety_status = "attention" if is_low_battery else "emergency"
+            trigger = (
+                SAFETY_TRIGGER_CHECK_IN_OVERDUE
+                if is_low_battery
+                else SAFETY_TRIGGER_SOS_TRIGGERED
+            )
+            message = (
+                f"Signal lost during active {hb.monitoring_mode.upper()} protection "
+                f"(Battery was {batt_str} — likely dead battery). Last encrypted GPS locked on map."
+                if is_low_battery
+                else f"FORCED POWER-OFF / SIGNAL KILLED during active {hb.monitoring_mode.upper()} protection! "
+                f"Battery was {batt_str} (NOT a dead battery). Last verified encrypted GPS locked on map."
+            )
+
+            _, recipients = _update_user_circle_statuses(
+                db,
+                user_id=hb.user_id,
+                trigger=trigger,
+            )
+
+            event = SafetyEvent(
+                user_id=hb.user_id,
+                client_event_id=deadman_event_id,
+                event_type=event_type,
+                safety_status=safety_status,
+                message=message,
+                is_resolved=False,
+                created_at=cutoff,
+            )
+            db.add(event)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                continue
+            db.refresh(event)
+
+            response = _to_response(event, author, [])
+            realtime_hub.broadcast_from_sync(
+                recipients,
+                {
+                    "type": "safety.deadman_triggered",
+                    "circle_id": event.circle_id,
+                    "reason": event_type,
+                    "battery_percent": hb.battery_percent,
+                    "event": response.model_dump(mode="json"),
+                },
+            )
+            triggered += 1
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception(
+                "Dead-Man switch escalation failed for user_id=%s; skipping to protect other users.",
+                hb.user_id,
+            )
             continue
-
-        author = db.get(User, hb.user_id)
-        if author is None or not author.is_active:
-            hb.alert_fired = True
-            db.add(hb)
-            db.commit()
-            continue
-
-        is_low_battery = (
-            hb.battery_percent is not None and hb.battery_percent <= 5
-        )
-        batt_str = (
-            f"{hb.battery_percent}%"
-            if hb.battery_percent is not None
-            else "unknown"
-        )
-        event_type = (
-            "deadman_battery_loss" if is_low_battery else "deadman_forced_poweroff"
-        )
-        safety_status = "attention" if is_low_battery else "emergency"
-        trigger = (
-            SAFETY_TRIGGER_CHECK_IN_OVERDUE
-            if is_low_battery
-            else SAFETY_TRIGGER_SOS_TRIGGERED
-        )
-        message = (
-            f"Signal lost during active {hb.monitoring_mode.upper()} protection "
-            f"(Battery was {batt_str} — likely dead battery). Last encrypted GPS locked on map."
-            if is_low_battery
-            else f"FORCED POWER-OFF / SIGNAL KILLED during active {hb.monitoring_mode.upper()} protection! "
-            f"Battery was {batt_str} (NOT a dead battery). Last verified encrypted GPS locked on map."
-        )
-
-        _, recipients = _update_user_circle_statuses(
-            db,
-            user_id=hb.user_id,
-            trigger=trigger,
-        )
-
-        hb.alert_fired = True
-        db.add(hb)
-
-        event = SafetyEvent(
-            user_id=hb.user_id,
-            event_type=event_type,
-            safety_status=safety_status,
-            message=message,
-            is_resolved=False,
-            created_at=cutoff,
-        )
-        db.add(event)
-        db.commit()
-        db.refresh(event)
-
-        response = _to_response(event, author, [])
-        realtime_hub.broadcast_from_sync(
-            recipients,
-            {
-                "type": "safety.deadman_triggered",
-                "circle_id": event.circle_id,
-                "reason": event_type,
-                "battery_percent": hb.battery_percent,
-                "event": response.model_dump(mode="json"),
-            },
-        )
-        triggered += 1
 
     return triggered
 
