@@ -308,15 +308,12 @@ class SafetyController extends Notifier<SafetyState> {
     } on ApiException catch (e) {
       final localLogs = await repo.loadLocalAuditLog();
       state = state.copyWith(
-        isSosActive: pendingOffline.hasPendingSos
-            ? true
-            : (pendingOffline.hasPendingResolve ? false : state.isSosActive),
+        // QP-ADV-007: Never falsely clear isSosActive while offline just
+        // because a resolve is queued locally awaiting server confirmation.
+        isSosActive: pendingOffline.hasPendingSos ? true : state.isSosActive,
         mySosDeliveryState: pendingOffline.hasPendingSos
             ? SosDeliveryState.queuedLocally
-            : (pendingOffline.hasPendingResolve
-                ? null
-                : state.mySosDeliveryState),
-        clearMySosDeliveryState: pendingOffline.hasPendingResolve,
+            : state.mySosDeliveryState,
         sosResolveQueuedOffline: pendingOffline.hasPendingResolve,
         sosFailedRetryCount: pendingOffline.failedSosRetryCount,
         localAuditLog: localLogs,
@@ -325,15 +322,12 @@ class SafetyController extends Notifier<SafetyState> {
     } catch (_) {
       final localLogs = await repo.loadLocalAuditLog();
       state = state.copyWith(
-        isSosActive: pendingOffline.hasPendingSos
-            ? true
-            : (pendingOffline.hasPendingResolve ? false : state.isSosActive),
+        // QP-ADV-007: Never falsely clear isSosActive while offline just
+        // because a resolve is queued locally awaiting server confirmation.
+        isSosActive: pendingOffline.hasPendingSos ? true : state.isSosActive,
         mySosDeliveryState: pendingOffline.hasPendingSos
             ? SosDeliveryState.queuedLocally
-            : (pendingOffline.hasPendingResolve
-                ? null
-                : state.mySosDeliveryState),
-        clearMySosDeliveryState: pendingOffline.hasPendingResolve,
+            : state.mySosDeliveryState,
         sosResolveQueuedOffline: pendingOffline.hasPendingResolve,
         sosFailedRetryCount: pendingOffline.failedSosRetryCount,
         localAuditLog: localLogs,
@@ -816,6 +810,19 @@ class SafetyController extends Notifier<SafetyState> {
             sosEventId: sosId,
             resolutionNote: resolutionNote,
           );
+      final resolveQueuedOffline =
+          record.deliveryState == SosDeliveryState.queuedLocally;
+      if (resolveQueuedOffline) {
+        // QP-ADV-007: Resolution is queued offline — keep SOS visually active
+        // (never show Green "Checked In Safe") until the server confirms!
+        state = state.copyWith(
+          resolvingSosIds: {...state.resolvingSosIds}..remove(sosId),
+          sosResolveQueuedOffline: true,
+          clearError: true,
+        );
+        await refreshAll();
+        return true;
+      }
       final user = ref.read(authControllerProvider).user;
       final remainingMap =
           Map<String, SafetyEventRecord>.from(state.activeSosById)
@@ -895,6 +902,16 @@ class SafetyController extends Notifier<SafetyState> {
       }
       final resolveQueuedOffline =
           record.deliveryState == SosDeliveryState.queuedLocally;
+      if (resolveQueuedOffline) {
+        // QP-ADV-007: Keep SOS visually active until server confirms resolve.
+        state = state.copyWith(
+          sosResolveQueuedOffline: true,
+          isBusy: false,
+          clearError: true,
+        );
+        await refreshAll();
+        return true;
+      }
       final remainingPeerSos = Map<String, SafetyEventRecord>.from(
         state.activeSosById,
       )..removeWhere(

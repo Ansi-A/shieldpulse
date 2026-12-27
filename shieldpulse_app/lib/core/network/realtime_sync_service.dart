@@ -416,17 +416,16 @@ class RealtimeSyncController extends Notifier<RealtimeSyncStatus> {
         if (sosEvent is Map<String, dynamic> &&
             sosEvent['user_id'] != myUserId) {
           final eventId = sosEvent['id'] as String?;
-          if (type == 'safety.sos_triggered' &&
+          final isDeadman = type == 'safety.deadman_triggered';
+          final reason = (event['reason'] as String?) ?? '';
+          final isLowBattery = reason == 'deadman_battery_loss';
+          if ((type == 'safety.sos_triggered' || (isDeadman && !isLowBattery)) &&
               eventId != null &&
               eventId.isNotEmpty) {
             unawaited(
               ref.read(safetyRepositoryProvider).markSosDelivered(eventId),
             );
           }
-          final name = (sosEvent['user_full_name'] as String?) ?? 'Circle Member';
-          final isDeadman = type == 'safety.deadman_triggered';
-          final reason = (event['reason'] as String?) ?? '';
-          final isLowBattery = reason == 'deadman_battery_loss';
           final title = isDeadman
               ? (isLowBattery
                   ? 'SIGNAL LOST (LOW BATTERY): $name'

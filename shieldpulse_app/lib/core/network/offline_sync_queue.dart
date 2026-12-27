@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,7 @@ class OfflineSyncQueueService {
   final ApiClient _apiClient;
   final void Function(int count) _onCountChanged;
   final Map<int, DateTime> _nextRetryAfterById = {};
+  Timer? _retryTimer;
   bool _isFlushing = false;
 
   /// Computes deterministic exponential backoff delay for retry attempts.
@@ -110,29 +112,31 @@ class OfflineSyncQueueService {
             // Stop flushing until connectivity/auth is restored.
             break;
           }
+          final isCriticalEmergencyAction = item.actionType == 'safety_sos' ||
+              item.actionType == 'safety_sos_resolve';
           if (error.statusCode != null &&
               error.statusCode! >= 400 &&
               error.statusCode! < 500 &&
               error.statusCode != 408 &&
               error.statusCode != 429) {
-            if (item.actionType == 'safety_sos') {
-              // SP-002: Never silently discard a queued emergency SOS; keep visible
-              // and record retry failure so the user is aware.
+            if (isCriticalEmergencyAction) {
+              // SP-002 / QP-ADV-007: Never silently discard queued SOS or SOS
+              // resolve; continue so a blocked SOS never deadlocks a resolve.
               await _database.incrementPendingSyncRetry(item.id, item.retryCount);
               _nextRetryAfterById[item.id] =
                   now.add(backoffForRetry(item.retryCount + 1));
-              break;
+              continue;
             }
             // Drop permanently invalid non-SOS 4xx payload so it doesn't block newer items.
             _nextRetryAfterById.remove(item.id);
             await _database.deletePendingSyncAction(item.id);
           } else if (item.retryCount + 1 >= maxRetries) {
-            if (item.actionType == 'safety_sos') {
-              // SP-002: Preserve queued SOS across retries rather than silently dropping it.
+            if (isCriticalEmergencyAction) {
+              // SP-002 / QP-ADV-007: Preserve queued SOS & resolve across retries.
               await _database.incrementPendingSyncRetry(item.id, item.retryCount);
               _nextRetryAfterById[item.id] =
                   now.add(backoffForRetry(item.retryCount + 1));
-              break;
+              continue;
             }
             _nextRetryAfterById.remove(item.id);
             await _database.deletePendingSyncAction(item.id);
@@ -146,13 +150,28 @@ class OfflineSyncQueueService {
         }
       }
       await refreshCount();
+      _scheduleNextBackoffFlush();
       return delivered;
     } finally {
       _isFlushing = false;
     }
   }
 
+  void _scheduleNextBackoffFlush() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (_nextRetryAfterById.isEmpty) return;
+    final earliest = _nextRetryAfterById.values.reduce(
+      (a, b) => a.isBefore(b) ? a : b,
+    );
+    final delay = earliest.difference(DateTime.now().toUtc());
+    final wait = delay.isNegative ? const Duration(seconds: 1) : delay;
+    _retryTimer = Timer(wait, () => unawaited(flushQueue()));
+  }
+
   Future<void> clearAll() async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _nextRetryAfterById.clear();
     await _database.clearPendingSyncActions();
     _onCountChanged(0);

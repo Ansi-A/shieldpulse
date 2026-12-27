@@ -805,7 +805,9 @@ def _resolve_sos_internal(
             db.scalars(
                 select(SafetyEvent).where(
                     SafetyEvent.user_id == current_user.id,
-                    SafetyEvent.event_type.in_(_EMERGENCY_EVENT_TYPES),
+                    SafetyEvent.event_type.in_(
+                        (*_EMERGENCY_EVENT_TYPES, "deadman_battery_loss")
+                    ),
                     SafetyEvent.is_resolved.is_(False),
                 )
             )
@@ -1222,9 +1224,10 @@ def post_shutdown_gasp(
         else f"LAST-GASP POWER-OFF DETECTED during active {payload.monitoring_mode.upper()} protection (Battery was {batt_str}, NOT a dead battery). Last verified encrypted GPS locked on map."
     )
 
+    event_type = "deadman_battery_loss" if is_low_battery else "device_shutdown_gasp"
     event = SafetyEvent(
         user_id=current_user.id,
-        event_type="device_shutdown_gasp",
+        event_type=event_type,
         safety_status=safety_status,
         message=detail,
         is_resolved=False,
@@ -1240,7 +1243,7 @@ def post_shutdown_gasp(
         {
             "type": "safety.deadman_triggered",
             "circle_id": event.circle_id,
-            "reason": "shutdown_gasp",
+            "reason": "deadman_battery_loss" if is_low_battery else "shutdown_gasp",
             "battery_percent": payload.battery_percent,
             "event": response.model_dump(mode="json"),
         },

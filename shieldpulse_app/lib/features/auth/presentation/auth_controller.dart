@@ -185,6 +185,23 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout({bool discardPendingOfflineActions = true}) async {
+    // QP-ADV-006: Best-effort disarm server Dead-Man's Switch BEFORE clearing
+    // the JWT so intentional sign-out never triggers a false forced-poweroff
+    // emergency 75 seconds later.
+    try {
+      await ref.read(apiClientProvider).postJson(
+        '/api/v1/safety/heartbeat',
+        body: const {
+          'battery_percent': 100,
+          'is_charging': false,
+          'monitoring_mode': 'idle',
+          'watchdog_armed': false,
+          'timeout_seconds': 75,
+        },
+      );
+    } catch (_) {
+      // Non-fatal if offline or token already expired.
+    }
     await ref.read(authRepositoryProvider).clearSession(
           clearPendingSync: discardPendingOfflineActions,
         );
