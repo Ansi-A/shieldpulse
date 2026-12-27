@@ -405,7 +405,6 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
                                   .read(encryptedMapControllerProvider.notifier)
                                   .syncAfterCircleChange(
                                     preferredCircleId: circle.id,
-                                    autoStartSharingIfPermitted: true,
                                   );
                               if (context.mounted) {
                                 context.go('/maps');

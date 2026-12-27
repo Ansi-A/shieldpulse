@@ -150,16 +150,22 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
             Icons.chat_bubble_outline_rounded,
             SpTone.neutral,
           ),
-        'trip_start' || 'trip_departed' || 'trip_arrived' || 'driving_started' =>
+        'trip_started' ||
+        'trip_start' ||
+        'trip_departed' ||
+        'trip_arrived' ||
+        'driving_started' =>
           (
             ActivityFilter.journeys,
             Icons.route_outlined,
             alert.eventType == 'trip_arrived' ? SpTone.safe : SpTone.neutral,
           ),
-        'zone_exit' || 'zone_enter' => (
+        'zone_exited' || 'zone_exit' || 'zone_entered' || 'zone_enter' => (
             ActivityFilter.places,
             Icons.place_outlined,
-            alert.eventType == 'zone_exit' ? SpTone.attention : SpTone.safe,
+            (alert.eventType == 'zone_exited' || alert.eventType == 'zone_exit')
+                ? SpTone.attention
+                : SpTone.safe,
           ),
         _ => (
             ActivityFilter.places,

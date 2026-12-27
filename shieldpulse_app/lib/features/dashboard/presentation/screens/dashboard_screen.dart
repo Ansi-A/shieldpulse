@@ -935,12 +935,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                               Text(
                                 actionableSosAlerts.isNotEmpty
                                     ? '${actionableSosAlerts.length} active SOS'
-                                    : 'All clear • ${activeCircles.length} circle${activeCircles.length == 1 ? '' : 's'}',
+                                    : activeSosAlerts.isNotEmpty
+                                        ? '${activeSosAlerts.length} active SOS (acknowledged)'
+                                        : syncStatus ==
+                                                RealtimeSyncStatus.disconnected
+                                            ? 'Offline • Status may be outdated'
+                                            : 'All clear • ${activeCircles.length} circle${activeCircles.length == 1 ? '' : 's'}',
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodySmall
                                     ?.copyWith(
-                                      color: actionableSosAlerts.isNotEmpty
+                                      color: activeSosAlerts.isNotEmpty
                                           ? statusColors.emergency
                                           : scheme.onSurfaceVariant,
                                     ),
@@ -2229,35 +2234,20 @@ class _ConnectedMemberCard extends StatelessWidget {
                                                 .withValues(alpha: 0.22),
                                       ),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.group_outlined,
-                                          size: 10,
-                                          color: isDark
-                                              ? const Color(0xFF7DD3FC)
-                                              : scheme.primary,
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Flexible(
-                                          child: Text(
-                                            row.circleBadgeLabel!,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall
-                                                ?.copyWith(
-                                                  fontSize: 10,
-                                                  color: isDark
-                                                      ? const Color(0xFFBAE6FD)
-                                                      : scheme.primary,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
+                                    child: Text(
+                                      row.circleBadgeLabel!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            fontSize: 10,
+                                            color: isDark
+                                                ? const Color(0xFFBAE6FD)
+                                                : scheme.primary,
+                                            fontWeight: FontWeight.w600,
                                           ),
-                                        ),
-                                      ],
                                     ),
                                   ),
                                 ),

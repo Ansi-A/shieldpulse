@@ -291,7 +291,7 @@ void main() {
     expect(find.text('Camera (QR Circle Scanner)'), findsOneWidget);
 
     final infoIcons = find.byIcon(Icons.error_outline_rounded);
-    expect(infoIcons, findsNWidgets(6));
+    expect(infoIcons, findsNWidgets(7));
 
     // Tap Screen-Off Hardware SOS info icon
     await tester.tap(infoIcons.at(0));

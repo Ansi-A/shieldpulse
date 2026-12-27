@@ -667,6 +667,23 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       }
       final mergedZones = zonesById.values.toList(growable: false)
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      // QP-ADV-013: Prune remotely deleted zones from trackers and cancel any
+      // orphaned MonitoredTrip referencing a deleted zone.
+      final survivingZoneIds = zonesById.keys.toSet();
+      for (final oldZone in state.zones) {
+        if (!survivingZoneIds.contains(oldZone.id)) {
+          _geofenceTracker.removeZone(oldZone.id);
+          for (final tracker in _peerZoneTrackers.values) {
+            tracker.removeZone(oldZone.id);
+          }
+        }
+      }
+      final currentTrip = state.activeTrip;
+      if (currentTrip != null &&
+          (!survivingZoneIds.contains(currentTrip.originZoneId) ||
+              !survivingZoneIds.contains(currentTrip.destinationZoneId))) {
+        cancelMonitoredTrip();
+      }
       // Preserve recent local Guardian-side peer zone alerts (< 30 min old).
       final nowUtc = DateTime.now().toUtc();
       for (final existing in state.recentAlerts) {
@@ -1294,7 +1311,7 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
         state.selectedCircleId == circleId;
     if (!isKnownCircle) return;
     final remaining = state.memberLocations
-        .where((loc) => loc.userId != userId)
+        .where((loc) => !(loc.userId == userId && loc.circleId == circleId))
         .toList(growable: false);
     state = state.copyWith(
       memberLocations: remaining,
