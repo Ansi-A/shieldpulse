@@ -64,11 +64,15 @@ live_ping_rate_limiter = SlidingWindowRateLimiter(max_requests=1, window_seconds
 def client_ip_from_request(request: Request | None) -> str:
     if request is None:
         return "unknown"
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
+    direct_host = request.client.host if (request.client and request.client.host) else None
+    # QP-ADV-023: Only trust X-Forwarded-For when arriving through a local
+    # trusted reverse proxy/tunnel (127.0.0.1 / ::1), preventing header spoofing.
+    if direct_host in ("127.0.0.1", "::1", "localhost"):
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    if direct_host:
+        return direct_host
     return "unknown"
 
 

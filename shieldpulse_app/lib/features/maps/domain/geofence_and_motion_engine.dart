@@ -72,7 +72,15 @@ class GeofenceEvaluator {
     bool wasInside = false,
   }) {
     if (zone.shapeType == ZoneShapeType.polygon) {
-      return isPointInPolygon(latitude, longitude, zone.polygonPoints);
+      if (isPointInPolygon(latitude, longitude, zone.polygonPoints)) {
+        return true;
+      }
+      // QP-ADV-041: Apply edge-distance hysteresis to polygons when already inside.
+      if (wasInside && zone.polygonPoints.length >= 3) {
+        return signedDistanceToZoneEdgeMeters(zone, latitude, longitude) >=
+            -circleExitHysteresisMeters;
+      }
+      return false;
     }
 
     if (zone.centerLatitude == null ||

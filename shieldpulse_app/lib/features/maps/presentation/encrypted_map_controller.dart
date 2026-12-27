@@ -1121,7 +1121,7 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
           isCharging: _lastKnownIsCharging,
           insideSafeZone: insideSafeZone,
           minutesStationary: minutesStationary,
-          speedMps: (reading.speedMetersPerSecond ?? 0.0).clamp(0.0, 60.0),
+          speedMps: (liveMotion.speedKmh / 3.6).clamp(0.0, 60.0),
           gpsAccuracyMeters: quality.effectiveFix.accuracyMeters,
           journeyActive: journeyActive,
           nowLocal: DateTime.now(),
