@@ -201,6 +201,26 @@ class DeviceHardwareService {
     }
   }
 
+  /// Consumes any offline background Covert SOS payloads persisted by
+  /// `QuietpaneHardwareTriggerService` so Flutter's `OfflineSyncQueueService`
+  /// can deliver them cleanly once connectivity returns (QP-ADV-005).
+  Future<List<Map<String, dynamic>>> consumePendingBackgroundSosOutbox() async {
+    try {
+      final raw = await _methodChannel.invokeMethod<String>(
+        'consumePendingBackgroundSosOutbox',
+      );
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Arms Android's ~0.01 mA hardware `TYPE_SIGNIFICANT_MOTION` one-shot trigger
   /// so GPS can sleep at 0 mA while stationary inside a Safe Zone and wake
   /// immediately when the user starts walking away.

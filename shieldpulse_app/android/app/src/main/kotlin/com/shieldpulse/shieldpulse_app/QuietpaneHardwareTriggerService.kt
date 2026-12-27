@@ -385,12 +385,26 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
             return
         }
         val nextCount = sentCount + 1
-        prefs.edit().putInt("bg_sos_count", nextCount).apply()
 
         val note = if (nextCount == 1) {
             "COVERT HARDWARE SOS (Screen-Off/Background) — Victim triggered discreet volume combo. Do NOT call directly."
         } else {
             "COVERT HARDWARE SOS (Follow-up #${nextCount - 1}/4, Background) — Victim re-triggered alarm; still in danger."
+        }
+
+        val clientEventId = "bg-sos-${UUID.randomUUID().toString().take(24)}"
+        val clientCreatedAtIso = java.text.SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            java.util.Locale.US,
+        ).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date(now))
+
+        val payloadJson = JSONObject().apply {
+            put("note", note)
+            put("include_emergency_note", true)
+            put("client_event_id", clientEventId)
+            put("client_created_at", clientCreatedAtIso)
         }
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -405,6 +419,8 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
         ioExecutor.execute {
             var serverAccepted = false
             var createdEventId = ""
+            var sentSmsCount = 0
+            var queuedOutbox = false
             try {
                 if (!token.isNullOrEmpty() && !baseUrl.isNullOrEmpty() && hasActiveNetwork()) {
                     val url = URL("$baseUrl/api/v1/safety/sos")
@@ -416,13 +432,8 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
                         setRequestProperty("Content-Type", "application/json")
                         setRequestProperty("Authorization", "Bearer $token")
                     }
-                    val body = JSONObject().apply {
-                        put("note", note)
-                        put("include_emergency_note", true)
-                        put("client_event_id", "bg-sos-${UUID.randomUUID().toString().take(24)}")
-                    }.toString()
                     OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                        writer.write(body)
+                        writer.write(payloadJson.toString())
                     }
                     val code = conn.responseCode
                     serverAccepted = code in 200..299
@@ -440,10 +451,11 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
                     conn.disconnect()
                 }
             } catch (_: Exception) {
-                // Server unreachable — fall through immediately to Offline GSM SMS fallback.
+                // Server unreachable — persist to durable outbox & fall through to SMS.
             } finally {
                 try {
                     if (serverAccepted) {
+                        prefs.edit().putInt("bg_sos_count", nextCount).apply()
                         // Stage 2: distinct double-pulse confirms SOS was accepted by server.
                         pulseSentConfirmationHaptic()
                         if (sosAudioEnabled &&
@@ -451,8 +463,6 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
                             !token.isNullOrEmpty() &&
                             !baseUrl.isNullOrEmpty()
                         ) {
-                            // Record, encrypt with AndroidKeyStore-wrapped circle keys,
-                            // and upload 15s ambient audio clue directly in background.
                             NativeBlackBoxAudioHelper.recordEncryptAndUploadForEvent(
                                 context = this,
                                 baseUrl = baseUrl,
@@ -461,14 +471,24 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
                                 durationSeconds = 15,
                             )
                         }
-                    } else if (smsEnabled && smsNumbers.isNotEmpty() && nextCount <= 4) {
-                        val gpsLink = OfflineSmsHelper.readLastKnownGpsLink(this)
-                        val smsBody =
-                            "SHIELDPULSE SOS from $userName! Emergency alert triggered (offline). Please check on me immediately.$gpsLink"
-                        val sentSmsCount =
-                            OfflineSmsHelper.sendSmsToMany(this, smsNumbers, smsBody, simSlot)
-                        if (sentSmsCount > 0) {
-                            pulseSentConfirmationHaptic()
+                    } else {
+                        // QP-ADV-005: Persist offline background SOS in durable outbox
+                        // so it is automatically flushed when connectivity returns.
+                        if (!token.isNullOrEmpty() && !baseUrl.isNullOrEmpty()) {
+                            queuedOutbox = enqueueOfflineBackgroundSos(prefs, payloadJson)
+                        }
+                        if (smsEnabled && smsNumbers.isNotEmpty() && nextCount <= MAX_BG_TRIGGERS_PER_SESSION) {
+                            val gpsLink = OfflineSmsHelper.readLastKnownGpsLink(this)
+                            val smsBody =
+                                "SHIELDPULSE SOS from $userName! Emergency alert triggered (offline). Please check on me immediately.$gpsLink"
+                            sentSmsCount =
+                                OfflineSmsHelper.sendSmsToMany(this, smsNumbers, smsBody, simSlot)
+                            if (sentSmsCount > 0) {
+                                pulseSentConfirmationHaptic()
+                            }
+                        }
+                        if (queuedOutbox || sentSmsCount > 0) {
+                            prefs.edit().putInt("bg_sos_count", nextCount).apply()
                         }
                     }
                 } catch (_: Exception) {
@@ -478,6 +498,24 @@ class QuietpaneHardwareTriggerService : AccessibilityService() {
                 } catch (_: Exception) {
                 }
             }
+        }
+    }
+
+    private fun enqueueOfflineBackgroundSos(
+        prefs: android.content.SharedPreferences,
+        payload: JSONObject,
+    ): Boolean {
+        return try {
+            val raw = prefs.getString("pending_bg_sos_outbox_json", null)
+            val arr = if (!raw.isNullOrBlank()) JSONArray(raw) else JSONArray()
+            if (arr.length() >= MAX_BG_TRIGGERS_PER_SESSION) {
+                return false
+            }
+            arr.put(payload)
+            prefs.edit().putString("pending_bg_sos_outbox_json", arr.toString()).apply()
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

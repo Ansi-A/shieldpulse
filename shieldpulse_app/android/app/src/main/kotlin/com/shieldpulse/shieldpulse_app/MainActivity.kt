@@ -312,6 +312,14 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(raw)
                     }
+                    "consumePendingBackgroundSosOutbox" -> {
+                        val prefs = getSharedPreferences(COVERT_PREFS, Context.MODE_PRIVATE)
+                        val raw = prefs.getString("pending_bg_sos_outbox_json", null)
+                        if (raw != null) {
+                            prefs.edit().remove("pending_bg_sos_outbox_json").apply()
+                        }
+                        result.success(raw)
+                    }
                     "syncOfflineSmsConfig" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         val rawNumbers = call.argument<List<String>>("phoneNumbers")

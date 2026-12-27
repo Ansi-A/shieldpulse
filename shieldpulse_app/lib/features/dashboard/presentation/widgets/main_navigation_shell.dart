@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/hardware/device_hardware_service.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/network/offline_sync_queue.dart';
 import '../../../../core/network/realtime_sync_service.dart';
 import '../../../../core/notifications/local_notification_service.dart';
 import '../../../../core/preferences/app_preferences.dart';
@@ -71,8 +72,32 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       await ref.read(encryptedMapControllerProvider.notifier).initialize();
       if (!mounted) return;
       _attachImpactSensorListener();
+      await _drainPendingBackgroundSosOutbox();
       await _promptStartupPermissionsIfNeeded();
     });
+  }
+
+  Future<void> _drainPendingBackgroundSosOutbox() async {
+    if (!mounted || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    final pending = await ref
+        .read(deviceHardwareServiceProvider)
+        .consumePendingBackgroundSosOutbox();
+    if (pending.isEmpty || !mounted) return;
+    final queue = ref.read(offlineSyncQueueProvider);
+    for (final payload in pending) {
+      await queue.enqueue(
+        actionType: 'safety_sos',
+        httpMethod: 'POST',
+        endpointPath: '/api/v1/safety/sos',
+        body: payload,
+      );
+    }
+    await queue.flushQueue(ignoreBackoff: true);
+    if (mounted) {
+      await ref.read(safetyControllerProvider.notifier).refreshAll();
+    }
   }
 
   void _attachImpactSensorListener() {
