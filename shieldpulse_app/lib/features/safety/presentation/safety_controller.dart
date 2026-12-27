@@ -7,6 +7,7 @@ import '../../../core/crypto/aes_gcm_crypto.dart';
 import '../../../core/hardware/device_hardware_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/realtime_sync_service.dart';
+import '../../../core/notifications/local_notification_service.dart';
 import '../../../core/preferences/app_preferences.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../auth/presentation/auth_controller.dart';
@@ -283,12 +284,25 @@ class SafetyController extends Notifier<SafetyState> {
         clearError: true,
       );
 
-      // Confirm genuine device receipt for any active peer SOS not yet marked delivered.
+      // Confirm genuine device receipt AND fire local alarm notification for
+      // any active peer SOS not yet marked delivered (QP-ADV-004: ensures
+      // guardians who were offline when the SOS fired are alerted on reconnect).
+      final notifier = ref.read(localNotificationServiceProvider);
       for (final peerSos in events) {
         if (peerSos.isActiveSos &&
             peerSos.userId != user.id &&
             !peerSos.isDeliveredTo(user.id)) {
           unawaited(repo.markSosDelivered(peerSos.id));
+          unawaited(
+            notifier.showDecryptedSafetyAlert(
+              title: 'EMERGENCY SOS • ${peerSos.userFullName}',
+              body: peerSos.message ??
+                  '${peerSos.userFullName} triggered an Emergency SOS.',
+              dedupKey: 'sos:${peerSos.id}',
+              routePayload: '/safety',
+              isEmergency: true,
+            ),
+          );
         }
       }
     } on ApiException catch (e) {

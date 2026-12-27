@@ -72,6 +72,8 @@ CustomTransitionPage<void> _quietpanePage({
   );
 }
 
+final pendingNotificationRouteProvider = StateProvider<String?>((ref) => null);
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refreshListenable = _AuthRouterRefreshListenable(ref);
   ref.onDispose(refreshListenable.dispose);
@@ -106,6 +108,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         final user = authState.user;
         if (user != null && !user.profileCompleted) {
           return '/profile-setup';
+        }
+        final pendingRoute = ref.read(pendingNotificationRouteProvider);
+        if (pendingRoute != null && pendingRoute.startsWith('/')) {
+          Future.microtask(
+            () => ref.read(pendingNotificationRouteProvider.notifier).state =
+                null,
+          );
+          return pendingRoute;
         }
         return '/dashboard';
       }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/auth/presentation/auth_controller.dart';
 import '../router/app_router.dart';
 
 /// Reported Android notification permission status (SP-012).
@@ -213,6 +214,12 @@ final localNotificationServiceProvider = Provider<LocalNotificationService>(
     },
     onSelectRoute: (route) {
       try {
+        final authStatus = ref.read(authControllerProvider).status;
+        if (authStatus != AuthStatus.authenticated) {
+          // QP-ADV-009: Preserve cold-start notification deep link across /splash.
+          ref.read(pendingNotificationRouteProvider.notifier).state = route;
+          return;
+        }
         ref.read(appRouterProvider).go(route);
       } catch (_) {
         // Ignore navigation errors if router is unavailable.

@@ -234,19 +234,20 @@ class RealtimeSyncController extends Notifier<RealtimeSyncStatus> {
       _pongTimeoutTimer = null;
       state = RealtimeSyncStatus.connected;
       // Flush any offline-queued check-ins, SOS alerts, or encrypted zone alerts
-      // AND refresh live circle locations so both devices stay in sync after reconnect (SP-010).
+      // AND unconditionally reconcile circles, active SOS events, and locations
+      // so reconnecting guardians never miss an active emergency (QP-ADV-004).
       Future.microtask(() async {
-        final delivered =
-            await ref.read(offlineSyncQueueProvider).flushQueue();
-        final safetyState = ref.read(safetyControllerProvider);
-        if (delivered > 0 ||
-            safetyState.isSosQueuedLocally ||
-            safetyState.sosResolveQueuedOffline) {
-          await ref.read(safetyControllerProvider.notifier).refreshAll();
-        }
+        if (_disposed) return;
+        await ref.read(offlineSyncQueueProvider).flushQueue();
+        if (_disposed) return;
+        await ref.read(circlesListControllerProvider.notifier).silentRefresh();
+        if (_disposed) return;
+        await ref.read(safetyControllerProvider.notifier).refreshAll();
+        if (_disposed) return;
         await ref
             .read(encryptedMapControllerProvider.notifier)
             .refreshMemberLocations();
+        if (_disposed) return;
         await ref
             .read(encryptedMapControllerProvider.notifier)
             .refreshZonesAndAlerts();
