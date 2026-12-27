@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/hardware/device_hardware_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/offline_sync_queue.dart';
 import '../data/auth_repository.dart';
@@ -202,6 +203,7 @@ class AuthController extends Notifier<AuthState> {
     } catch (_) {
       // Non-fatal if offline or token already expired.
     }
+    await ref.read(deviceHardwareServiceProvider).clearNativeCovertState();
     await ref.read(authRepositoryProvider).clearSession(
           clearPendingSync: discardPendingOfflineActions,
         );

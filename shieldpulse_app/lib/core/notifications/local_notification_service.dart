@@ -180,6 +180,7 @@ class LocalNotificationService {
         priority: isEmergency ? Priority.max : Priority.high,
         enableVibration: true,
         playSound: true,
+        visibility: NotificationVisibility.private,
         category: isEmergency
             ? AndroidNotificationCategory.alarm
             : AndroidNotificationCategory.status,
@@ -198,6 +199,16 @@ class LocalNotificationService {
     } catch (_) {
       // Silently ignore when platform channel is unavailable in tests.
       return false;
+    }
+  }
+
+  /// QP-ADV-038: Dismisses an active notification (e.g., when a peer SOS is resolved).
+  Future<void> cancelNotificationByKey(String dedupKey) async {
+    if (kIsWeb || dedupKey.isEmpty) return;
+    try {
+      await _plugin.cancel(stableNotificationId(dedupKey));
+    } catch (_) {
+      // Ignore in headless tests.
     }
   }
 }

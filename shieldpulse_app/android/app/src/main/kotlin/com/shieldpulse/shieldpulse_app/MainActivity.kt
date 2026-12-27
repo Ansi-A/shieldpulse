@@ -109,6 +109,16 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // QP-ADV-020: Prevent OS app-switcher screenshots & screen capture from
+        // leaking live maps, invite codes, or emergency notes.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // QP-ADV-027: Scrub any leftover temporary plaintext audio files on startup.
+        try {
+            cacheDir?.listFiles { f ->
+                f.isFile && (f.name.startsWith("qp_clue_") || f.name.startsWith("qp_play_"))
+            }?.forEach { it.delete() }
+        } catch (_: Exception) {
+        }
         activeInstance = WeakReference(this)
         if (intent?.getBooleanExtra(EXTRA_COVERT_TRIGGER, false) == true) {
             pendingCovertTrigger = true
@@ -319,6 +329,13 @@ class MainActivity : FlutterActivity() {
                             prefs.edit().remove("pending_bg_sos_outbox_json").apply()
                         }
                         result.success(raw)
+                    }
+                    "clearNativeCovertState" -> {
+                        // QP-ADV-018: Atomically wipe all native covert prefs (JWT,
+                        // SMS numbers, ping toggle, cached GPS reply, wrapped keys) on logout.
+                        val prefs = getSharedPreferences(COVERT_PREFS, Context.MODE_PRIVATE)
+                        prefs.edit().clear().apply()
+                        result.success(true)
                     }
                     "syncOfflineSmsConfig" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false

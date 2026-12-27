@@ -410,6 +410,16 @@ class RealtimeSyncController extends Notifier<RealtimeSyncStatus> {
             .read(circleDetailControllerProvider(circleId).notifier)
             .silentRefresh();
       }
+      if (type == 'safety.sos_resolved') {
+        final resolvedId = event['resolved_sos_id'] as String?;
+        if (resolvedId != null && resolvedId.isNotEmpty) {
+          unawaited(
+            ref
+                .read(localNotificationServiceProvider)
+                .cancelNotificationByKey('sos:$resolvedId'),
+          );
+        }
+      }
       if (type == 'safety.sos_triggered' || type == 'safety.deadman_triggered') {
         final sosEvent = event['event'];
         final myUserId = ref.read(authControllerProvider).user?.id;

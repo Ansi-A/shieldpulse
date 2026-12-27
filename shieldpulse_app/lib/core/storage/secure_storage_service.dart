@@ -111,11 +111,21 @@ class SecureStorageService {
     String circleId, {
     int maxVersion = 10,
   }) async {
-    await _storage.delete(key: '$_circleKeyPrefix${userId}_$circleId');
+    final prefix = '$_circleKeyPrefix${userId}_$circleId';
+    await _storage.delete(key: prefix);
     for (int v = 1; v <= maxVersion; v++) {
-      await _storage.delete(
-        key: '$_circleKeyPrefix${userId}_${circleId}_v$v',
-      );
+      await _storage.delete(key: '${prefix}_v$v');
+    }
+    // QP-ADV-024: Also sweep any rotated key versions beyond maxVersion (v11+).
+    try {
+      final all = await _storage.readAll();
+      for (final key in all.keys) {
+        if (key == prefix || key.startsWith('${prefix}_v')) {
+          await _storage.delete(key: key);
+        }
+      }
+    } catch (_) {
+      // Best-effort sweep if platform storage doesn't support readAll.
     }
   }
 

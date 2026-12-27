@@ -169,6 +169,12 @@ class SafetyController extends Notifier<SafetyState> {
   @override
   SafetyState build() {
     ref.onDispose(_cancelAllTimers);
+    // QP-ADV-035: Reset per-user mutable fields on auth/account switch so
+    // User A's 16s SOS cooldown or pending note never leaks into User B.
+    _overdueEscalatedForCurrentTimer = false;
+    _pendingSosNote = null;
+    _lastSosDispatchedAt = null;
+    _capturedAudioEventIds.clear();
     final authState = ref.watch(authControllerProvider);
     if (authState.status == AuthStatus.authenticated) {
       Future.microtask(refreshAll);

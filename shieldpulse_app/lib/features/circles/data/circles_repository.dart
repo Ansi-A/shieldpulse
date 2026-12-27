@@ -186,6 +186,7 @@ class CirclesRepository {
         expectedSenderPublicKeyBase64: circle.ownerPublicKeyBase64,
         expectedCircleId: circle.id,
         expectedKeyVersion: circle.keyVersion,
+        requireAuthenticatedSender: true,
       );
       await _keyExchange.saveCircleKey(
         userId: userId,
@@ -341,6 +342,7 @@ class CirclesRepository {
           expectedSenderPublicKeyBase64: summary.ownerPublicKeyBase64,
           expectedCircleId: summary.id,
           expectedKeyVersion: summary.keyVersion,
+          requireAuthenticatedSender: true,
         );
         await _keyExchange.saveCircleKey(
           userId: userId,

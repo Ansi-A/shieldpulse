@@ -201,6 +201,15 @@ class DeviceHardwareService {
     }
   }
 
+  /// Atomically wipes all native `COVERT_PREFS` entries on logout (QP-ADV-018).
+  Future<void> clearNativeCovertState() async {
+    try {
+      await _methodChannel.invokeMethod<bool>('clearNativeCovertState');
+    } catch (_) {
+      // Headless tests or non-Android platforms.
+    }
+  }
+
   /// Consumes any offline background Covert SOS payloads persisted by
   /// `QuietpaneHardwareTriggerService` so Flutter's `OfflineSyncQueueService`
   /// can deliver them cleanly once connectivity returns (QP-ADV-005).
