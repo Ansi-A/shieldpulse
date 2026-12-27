@@ -375,6 +375,42 @@ def record_check_in(
 
 
 @safety_router.post(
+    "/check-in/cancel",
+    response_model=SafetyEventResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cancel an active timed check-in without emitting a fake safe check-in during active SOS",
+)
+def cancel_timed_check_in(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SafetyEventResponse:
+    now = _utc_now()
+    has_active_sos = (
+        db.scalar(
+            select(SafetyEvent.id).where(
+                SafetyEvent.user_id == current_user.id,
+                SafetyEvent.event_type.in_(_EMERGENCY_EVENT_TYPES),
+                SafetyEvent.is_resolved.is_(False),
+            )
+        )
+        is not None
+    )
+    event = SafetyEvent(
+        user_id=current_user.id,
+        circle_id=None,
+        event_type="check_in_cancelled",
+        safety_status="emergency" if has_active_sos else "safe",
+        message="Timed safety check-in cancelled by user.",
+        is_resolved=True,
+        created_at=now,
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    return _to_response(event, current_user)
+
+
+@safety_router.post(
     "/check-in/overdue",
     response_model=SafetyEventResponse,
     status_code=status.HTTP_201_CREATED,
@@ -646,6 +682,10 @@ def acknowledge_sos(
     )
 
     now = _utc_now()
+    if event.is_resolved:
+        receipts = _load_receipts_by_event(db, [event.id]).get(event.id, [])
+        return _to_response(event, author, receipts)
+
     existing = db.scalar(
         select(SosRecipientReceipt).where(
             SosRecipientReceipt.safety_event_id == event.id,
@@ -677,7 +717,24 @@ def acknowledge_sos(
         try:
             db.commit()
         except IntegrityError:
+            # QP-ADV-011: Concurrent /deliver inserted the receipt row first;
+            # roll back, re-fetch, and apply the acknowledgement atomically.
             db.rollback()
+            raced = db.scalar(
+                select(SosRecipientReceipt).where(
+                    SosRecipientReceipt.safety_event_id == event.id,
+                    SosRecipientReceipt.recipient_user_id == current_user.id,
+                )
+            )
+            if raced is not None:
+                if raced.acknowledged_at is None:
+                    raced.acknowledged_at = now
+                if payload.note is not None:
+                    raced.acknowledgement_note = payload.note
+                db.add(raced)
+                db.commit()
+            else:
+                changed = False
 
     receipts = _load_receipts_by_event(db, [event.id]).get(event.id, [])
     response = _to_response(event, author, receipts)

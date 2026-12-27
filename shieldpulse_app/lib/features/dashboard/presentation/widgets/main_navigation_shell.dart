@@ -120,11 +120,28 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     if (ref.read(isImpactSensorLabOpenProvider)) return;
     if (!ref.read(appPreferencesProvider).impactDetectionEnabled) return;
     final model = ref.read(onDeviceMlBundleProvider).valueOrNull?.impactDetectorModel;
+    final liveSpeedKmh = ref.read(encryptedMapControllerProvider).mySpeedKmh;
     final evaluation = _impactPipeline.evaluateFeatures(
       rawFeatures,
       model: model,
+      gpsSpeedDropKmhOverride:
+          (liveSpeedKmh != null && liveSpeedKmh >= 15.0) ? liveSpeedKmh : 0.0,
     );
     if (!evaluation.isImpactDetected || !mounted) return;
+
+    if (!_isAppForeground) {
+      unawaited(
+        ref.read(localNotificationServiceProvider).showDecryptedSafetyAlert(
+              title: 'Fall / Crash Detected — Tap to Cancel',
+              body:
+                  'SOS countdown active (${evaluation.peakAccG.toStringAsFixed(1)}g). Open ShieldPulse within 15s to cancel.',
+              dedupKey:
+                  'impact:${DateTime.now().toUtc().millisecondsSinceEpoch}',
+              routePayload: '/dashboard',
+              isEmergency: true,
+            ),
+      );
+    }
 
     _isImpactModalOpen = true;
     try {

@@ -84,14 +84,19 @@ class GpsQualityPipeline {
     bool enableMl = true,
   }) {
     final rawFix = reading.fix;
-    final accuracyM = rawFix.accuracyMeters.clamp(0.0, 5000.0);
-    final reportedSpeedMps =
-        (reading.speedMetersPerSecond != null && reading.speedMetersPerSecond! >= 0)
-            ? reading.speedMetersPerSecond!
-            : -1.0;
+    // QP-ADV-028C: Sanitize NaN/Infinity before clamping so rolling state is never poisoned.
+    final accuracyM = rawFix.accuracyMeters.isFinite
+        ? rawFix.accuracyMeters.clamp(0.0, 5000.0)
+        : 5000.0;
+    final reportedSpeedMps = (reading.speedMetersPerSecond != null &&
+            reading.speedMetersPerSecond!.isFinite &&
+            reading.speedMetersPerSecond! >= 0)
+        ? reading.speedMetersPerSecond!.clamp(0.0, 120.0)
+        : -1.0;
     final speedAccuracyMps = (reading.speedAccuracyMetersPerSecond != null &&
+            reading.speedAccuracyMetersPerSecond!.isFinite &&
             reading.speedAccuracyMetersPerSecond! >= 0)
-        ? reading.speedAccuracyMetersPerSecond!
+        ? reading.speedAccuracyMetersPerSecond!.clamp(0.0, 100.0)
         : -1.0;
 
     final double dtPrevS;

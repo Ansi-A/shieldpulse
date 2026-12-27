@@ -818,6 +818,15 @@ def delete_circle(
     _require_owner(circle, current_user.id)
 
     notify_ids = [m.user_id for m in circle.members]
+    # QP-ADV-010: Delete circle-scoped SafetyEvents before deleting the circle
+    # so SQL ON DELETE SET NULL never widens private circle SOS into GLOBAL events.
+    from app.models.safety import SafetyEvent
+
+    scoped_events = list(
+        db.scalars(select(SafetyEvent).where(SafetyEvent.circle_id == circle_id))
+    )
+    for scoped_ev in scoped_events:
+        db.delete(scoped_ev)
     db.delete(circle)
     db.commit()
     realtime_hub.broadcast_from_sync(

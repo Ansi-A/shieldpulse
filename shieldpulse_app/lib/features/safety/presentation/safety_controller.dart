@@ -429,15 +429,15 @@ class SafetyController extends Notifier<SafetyState> {
     );
     ref.read(safetyRepositoryProvider).logLocalEvent(
           eventType: 'check_in_cancelled',
-          statusCode: 'safe',
+          statusCode: state.isSosActive ? 'emergency' : 'safe',
           detail: 'Timed safety check-in cancelled by user.',
         );
-    // Notify backend with a clean check-in so the server-side 10s overdue
-    // watchdog never escalates a cancelled timer to a false Amber alert.
+    // QP-ADV-012: Call dedicated /check-in/cancel so cancelling a timer during
+    // an active SOS never broadcasts a fake green "Checked In Safe" event.
     unawaited(
       ref
-          .read(safetyRepositoryProvider)
-          .recordCheckIn(note: 'Timed safety check-in cancelled by user.')
+          .read(apiClientProvider)
+          .postJson('/api/v1/safety/check-in/cancel', body: const {})
           .then((_) => refreshAll())
           .catchError((_) => refreshAll()),
     );

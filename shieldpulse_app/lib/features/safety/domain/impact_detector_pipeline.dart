@@ -65,7 +65,12 @@ class ImpactDetectorPipeline {
       );
     }
 
-    final features = List<double>.of(rawFeatures, growable: false);
+    // QP-ADV-028C: Sanitize NaN/Infinity sensor values before inference or UI.
+    final features = List<double>.generate(
+      rawFeatures.length,
+      (i) => rawFeatures[i].isFinite ? rawFeatures[i] : 0.0,
+      growable: false,
+    );
     if (gpsSpeedDropKmhOverride != null && gpsSpeedDropKmhOverride.isFinite) {
       features[13] = gpsSpeedDropKmhOverride.clamp(0.0, 200.0);
     }
@@ -83,12 +88,20 @@ class ImpactDetectorPipeline {
       gpsSpeedDropKmh: gpsSpeedDropKmh,
     );
 
+    // QP-ADV-015: Deterministic physics emergency detection is ALWAYS evaluated
+    // independently — ML must NEVER veto a high-G deterministic fall/crash!
+    final deterministicPhysicsPositive = (peakAccG >= 4.2 &&
+            orientationChangeDeg >= 55.0 &&
+            postImpactStdG <= 0.35) ||
+        (peakAccG >= 5.5 && gpsSpeedDropKmh >= 20.0);
+
     if (model != null) {
       final prediction = model.predict(features);
       return ImpactEvaluationResult(
         probability: prediction.probability,
         threshold: model.threshold,
-        isImpactDetected: prediction.isPositive,
+        isImpactDetected:
+            prediction.isPositive || deterministicPhysicsPositive,
         peakAccG: peakAccG,
         freefallDurationMs: freefallMs,
         orientationChangeDeg: orientationChangeDeg,
@@ -98,15 +111,10 @@ class ImpactDetectorPipeline {
       );
     }
 
-    // Deterministic physics fallback if the JSON model is unavailable.
-    final fallbackPositive = (peakAccG >= 4.2 &&
-            orientationChangeDeg >= 55.0 &&
-            postImpactStdG <= 0.35) ||
-        (peakAccG >= 5.5 && gpsSpeedDropKmh >= 20.0);
     return ImpactEvaluationResult(
-      probability: fallbackPositive ? 0.85 : 0.05,
+      probability: deterministicPhysicsPositive ? 0.85 : 0.05,
       threshold: 0.65,
-      isImpactDetected: fallbackPositive,
+      isImpactDetected: deterministicPhysicsPositive,
       peakAccG: peakAccG,
       freefallDurationMs: freefallMs,
       orientationChangeDeg: orientationChangeDeg,
