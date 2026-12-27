@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,6 +50,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   bool _isApprovingBanner = false;
   bool _isImpactModalOpen = false;
   bool _isAppForeground = true;
+  DateTime? _lastBackPressedAt;
   StreamSubscription<DeviceHardwareEvent>? _impactEventSub;
   static const _impactPipeline = ImpactDetectorPipeline();
   late final AnimationController _tabGlideController;
@@ -334,10 +336,41 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     final activeSosCount =
         ref.watch(safetyControllerProvider).activeSosAlerts.length;
 
-    return TickerMode(
-      enabled: _isAppForeground,
-      child: Stack(
-        children: [
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        // Never exit while covert stealth disguise is active.
+        if (stealthActive) return;
+        // On Zones, Circle, Activity, or Settings tabs, back returns to Home
+        // instead of exiting to the Android home screen.
+        if (widget.navigationShell.currentIndex != 0) {
+          _onDestinationSelected(0);
+          return;
+        }
+        // On Home tab, require a double-back within 2 seconds to exit cleanly.
+        final now = DateTime.now();
+        if (_lastBackPressedAt != null &&
+            now.difference(_lastBackPressedAt!) < const Duration(seconds: 2)) {
+          SystemNavigator.pop();
+          return;
+        }
+        _lastBackPressedAt = now;
+        SpHaptics.selection();
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 2),
+            content: Text('Press back again to exit ShieldPulse'),
+          ),
+        );
+      },
+      child: TickerMode(
+        enabled: _isAppForeground,
+        child: Stack(
+          children: [
         Scaffold(
           body: Stack(
             children: [
@@ -529,7 +562,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       ),
     ),
         if (stealthActive) const StealthDisguiseOverlay(),
-      ],
+        ],
+        ),
       ),
     );
   }

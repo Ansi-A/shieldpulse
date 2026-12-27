@@ -7,6 +7,7 @@ import '../../../../core/hardware/device_hardware_service.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/realtime_sync_service.dart';
 import '../../../../core/preferences/app_preferences.dart';
+import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/server_url_dialog.dart';
 import '../../../../core/widgets/sp_components.dart';
 import '../../../auth/presentation/auth_controller.dart';
@@ -154,10 +155,11 @@ class YouScreen extends ConsumerWidget {
             child: Column(
               children: [
                 ListTile(
-                  leading: Icon(
-                    mapState.isSharingLive
+                  leading: _CircularSettingIcon(
+                    icon: mapState.isSharingLive
                         ? Icons.location_on_outlined
                         : Icons.location_off_outlined,
+                    tone: mapState.isSharingLive ? SpTone.safe : SpTone.offline,
                   ),
                   title: const Text('Live location sharing'),
                   subtitle: Text(
@@ -174,16 +176,21 @@ class YouScreen extends ConsumerWidget {
                         ? SpTone.safe
                         : SpTone.offline,
                   ),
-                  onTap: () {
+                  onTap: () async {
                     SpHaptics.selection();
                     if (mapState.isSharingLive) {
-                      ref
+                      await ref
                           .read(encryptedMapControllerProvider.notifier)
                           .stopLiveSharing();
+                      if (!context.mounted) return;
+                      final err =
+                          ref.read(encryptedMapControllerProvider).errorMessage;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
+                        SnackBar(
                           behavior: SnackBarBehavior.floating,
-                          content: Text('Live location sharing stopped.'),
+                          content: Text(
+                            err ?? 'Live location sharing stopped.',
+                          ),
                         ),
                       );
                     } else {
@@ -193,7 +200,9 @@ class YouScreen extends ConsumerWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.groups_outlined),
+                  leading: const _CircularSettingIcon(
+                    icon: Icons.groups_outlined,
+                  ),
                   title: const Text('Active circles'),
                   subtitle: Text(
                     '${activeCircles.length} active • $syncedCount with synced encryption keys',
@@ -203,7 +212,9 @@ class YouScreen extends ConsumerWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.layers_outlined),
+                  leading: const _CircularSettingIcon(
+                    icon: Icons.layers_outlined,
+                  ),
                   title: const Text('Safe Zones & Trips'),
                   subtitle: const Text(
                     'Draw encrypted boundaries & monitor journeys',
@@ -221,61 +232,77 @@ class YouScreen extends ConsumerWidget {
           const PermissionsReadinessCard(),
 
           const SizedBox(height: 22),
-          const SpSectionHeader(title: 'My security'),
+          const SpSectionHeader(title: 'AI & Sensor Intelligence'),
           const SizedBox(height: 8),
           SpSurfaceCard(
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Column(
               children: [
-                if (user != null)
-                  FutureBuilder<DeviceIdentityKeyPair>(
-                    future: ref
-                        .read(circleKeyExchangeProvider)
-                        .ensureIdentityKeyPair(user.id),
-                    builder: (context, snap) {
-                      final fp = snap.data?.fingerprint ?? 'Loading...';
-                      return ListTile(
-                        leading: const Icon(Icons.fingerprint_rounded),
-                        title: const Text('Device identity (X25519)'),
-                        subtitle: Text('Fingerprint: $fp'),
-                      );
-                    },
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const _CircularSettingIcon(
+                    icon: Icons.auto_awesome_outlined,
+                    tone: SpTone.safe,
                   ),
-                const Divider(height: 1),
-                const ListTile(
-                  leading: Icon(Icons.enhanced_encryption_outlined),
-                  title: Text('Zero-knowledge encryption'),
+                  title: const Text('Smart GPS & Safe Zone filter'),
                   subtitle: Text(
-                    'AES-256-GCM circle keys stay in Android EncryptedSharedPreferences and rotate on member removal.',
+                    prefs.smartLocationMlEnabled
+                        ? (mlBundleAsync.valueOrNull?.isReady == true
+                            ? 'Active on-device (4 verified LightGBM models). Filters GPS drift, false zones, crash shocks & degraded-battery drain offline. Emergency SOS is untouched.'
+                            : 'Enabled — loads verified local models offline with deterministic fallback. Emergency SOS is untouched.')
+                        : 'Off — using deterministic GPS and Safe Zone rules only.',
                   ),
+                  value: prefs.smartLocationMlEnabled,
+                  onChanged: (value) {
+                    SpHaptics.selection();
+                    ref
+                        .read(appPreferencesProvider.notifier)
+                        .setSmartLocationMlEnabled(value);
+                  },
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const _CircularSettingIcon(
+                    icon: Icons.sensors_rounded,
+                    tone: SpTone.attention,
+                  ),
+                  title: const Text('Fall & Crash Detection (On-Device AI)'),
+                  subtitle: Text(
+                    prefs.impactDetectionEnabled
+                        ? 'Active (50 Hz local IMU). Opens a 15s vibrating "Are you okay?" check before sending SOS. 100% offline.'
+                        : 'Off — zero sensor battery usage. Opt in to detect severe falls or crashes locally.',
+                  ),
+                  value: prefs.impactDetectionEnabled,
+                  onChanged: (value) async {
+                    SpHaptics.selection();
+                    await ref
+                        .read(appPreferencesProvider.notifier)
+                        .setImpactDetectionEnabled(value);
+                    await ref
+                        .read(deviceHardwareServiceProvider)
+                        .setImpactDetectionEnabled(value);
+                  },
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: const Icon(Icons.sync_rounded),
-                  title: const Text('Live connection'),
-                  subtitle: Text(
-                    switch (syncStatus) {
-                      RealtimeSyncStatus.connected =>
-                        'Connected to local server',
-                      RealtimeSyncStatus.connecting =>
-                        'Reconnecting to local server...',
-                      RealtimeSyncStatus.disconnected =>
-                        'Offline — events will queue locally',
-                    },
+                  contentPadding: EdgeInsets.zero,
+                  leading: const _CircularSettingIcon(
+                    icon: Icons.show_chart_rounded,
                   ),
-                  trailing: SpStatusPill(
-                    label: switch (syncStatus) {
-                      RealtimeSyncStatus.connected => 'Live',
-                      RealtimeSyncStatus.connecting => 'Syncing',
-                      RealtimeSyncStatus.disconnected => 'Offline',
-                    },
-                    icon: Icons.circle,
-                    tone: switch (syncStatus) {
-                      RealtimeSyncStatus.connected => SpTone.safe,
-                      RealtimeSyncStatus.connecting => SpTone.attention,
-                      RealtimeSyncStatus.disconnected => SpTone.offline,
-                    },
+                  title: const Text('AI Sensor Lab & Live Monitor'),
+                  subtitle: const Text(
+                    'Watch live 50 Hz G-force graph, physics metrics, and test crash accuracy safely.',
                   ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    SpHaptics.selection();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AiSensorLabScreen(),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -351,63 +378,9 @@ class YouScreen extends ConsumerWidget {
                 const Divider(height: 1),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Smart GPS & Safe Zone filter'),
-                  subtitle: Text(
-                    prefs.smartLocationMlEnabled
-                        ? (mlBundleAsync.valueOrNull?.isReady == true
-                            ? 'Active on-device (4 verified LightGBM models). Filters GPS drift, false zones, crash shocks & degraded-battery drain offline. Emergency SOS is untouched.'
-                            : 'Enabled — loads verified local models offline with deterministic fallback. Emergency SOS is untouched.')
-                        : 'Off — using deterministic GPS and Safe Zone rules only.',
+                  secondary: const _CircularSettingIcon(
+                    icon: Icons.motion_photos_off_outlined,
                   ),
-                  value: prefs.smartLocationMlEnabled,
-                  onChanged: (value) {
-                    SpHaptics.selection();
-                    ref
-                        .read(appPreferencesProvider.notifier)
-                        .setSmartLocationMlEnabled(value);
-                  },
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.sensors_rounded),
-                  title: const Text('Fall & Crash Detection (On-Device AI)'),
-                  subtitle: Text(
-                    prefs.impactDetectionEnabled
-                        ? 'Active (50 Hz local IMU). Opens a 15s vibrating "Are you okay?" check before sending SOS. 100% offline.'
-                        : 'Off — zero sensor battery usage. Opt in to detect severe falls or crashes locally.',
-                  ),
-                  value: prefs.impactDetectionEnabled,
-                  onChanged: (value) async {
-                    SpHaptics.selection();
-                    await ref
-                        .read(appPreferencesProvider.notifier)
-                        .setImpactDetectionEnabled(value);
-                    await ref
-                        .read(deviceHardwareServiceProvider)
-                        .setImpactDetectionEnabled(value);
-                  },
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.show_chart_rounded),
-                  title: const Text('AI Sensor Lab & Live Monitor'),
-                  subtitle: const Text(
-                    'Watch live 50 Hz G-force graph, physics metrics, and test crash accuracy safely.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {
-                    SpHaptics.selection();
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const AiSensorLabScreen(),
-                      ),
-                    );
-                  },
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
                   title: const Text('Reduced motion'),
                   subtitle: const Text(
                     'Minimize non-essential transitions and animations.',
@@ -420,18 +393,44 @@ class YouScreen extends ConsumerWidget {
                         .setReducedMotion(value);
                   },
                 ),
-                const Divider(height: 1),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 22),
+          const SpSectionHeader(title: 'Emergency & Offline Protection'),
+          const SizedBox(height: 8),
+          SpSurfaceCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const _CircularSettingIcon(
+                      icon: Icons.phonelink_lock_rounded,
+                      tone: SpTone.emergency,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Covert hardware SOS',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Press Vol Down ×3 → Vol Up ×1 within 2.1s (16s cooldown, max 5 SOS per incident). Enable screen-off access in Permissions & hardware above.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 12),
-                Text(
-                  'Covert hardware SOS',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Press Vol Down ×3 → Vol Up ×1 within 2.1s (16s cooldown, max 5 SOS per incident). Enable screen-off access in Permissions & hardware above.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<StealthDisguiseStyle>(
@@ -469,7 +468,9 @@ class YouScreen extends ConsumerWidget {
                 const Divider(height: 1),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.mic_none_rounded),
+                  secondary: const _CircularSettingIcon(
+                    icon: Icons.mic_none_rounded,
+                  ),
                   title: const Text('15s encrypted SOS audio'),
                   subtitle: const Text(
                     'Record and encrypt a 15-second ambient clip after each SOS (optional).',
@@ -506,7 +507,9 @@ class YouScreen extends ConsumerWidget {
                 const Divider(height: 1),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.satellite_alt_rounded),
+                  secondary: const _CircularSettingIcon(
+                    icon: Icons.satellite_alt_rounded,
+                  ),
                   title: const Text('Allow offline SMS location ping'),
                   subtitle: const Text(
                     'Let trusted circle members retrieve your GPS via SMS when you have no internet (Circle-key HMAC verified + visible alert).',
@@ -538,10 +541,84 @@ class YouScreen extends ConsumerWidget {
                         .setOfflineSmsPingEnabled(enabled);
                   },
                 ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 22),
+          const SpSectionHeader(title: 'My security'),
+          const SizedBox(height: 8),
+          SpSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                if (user != null)
+                  FutureBuilder<DeviceIdentityKeyPair>(
+                    future: ref
+                        .read(circleKeyExchangeProvider)
+                        .ensureIdentityKeyPair(user.id),
+                    builder: (context, snap) {
+                      final fp = snap.data?.fingerprint ?? 'Loading...';
+                      return ListTile(
+                        leading: const _CircularSettingIcon(
+                          icon: Icons.fingerprint_rounded,
+                        ),
+                        title: const Text('Device identity (X25519)'),
+                        subtitle: Text('Fingerprint: $fp'),
+                      );
+                    },
+                  ),
+                const Divider(height: 1),
+                const ListTile(
+                  leading: _CircularSettingIcon(
+                    icon: Icons.enhanced_encryption_outlined,
+                    tone: SpTone.safe,
+                  ),
+                  title: Text('Zero-knowledge encryption'),
+                  subtitle: Text(
+                    'AES-256-GCM circle keys stay in Android EncryptedSharedPreferences and rotate on member removal.',
+                  ),
+                ),
                 const Divider(height: 1),
                 ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.privacy_tip_outlined),
+                  leading: _CircularSettingIcon(
+                    icon: Icons.sync_rounded,
+                    tone: switch (syncStatus) {
+                      RealtimeSyncStatus.connected => SpTone.safe,
+                      RealtimeSyncStatus.connecting => SpTone.attention,
+                      RealtimeSyncStatus.disconnected => SpTone.offline,
+                    },
+                  ),
+                  title: const Text('Live connection'),
+                  subtitle: Text(
+                    switch (syncStatus) {
+                      RealtimeSyncStatus.connected =>
+                        'Connected to ShieldPulse server',
+                      RealtimeSyncStatus.connecting =>
+                        'Reconnecting to ShieldPulse server...',
+                      RealtimeSyncStatus.disconnected =>
+                        'Offline — events will queue locally',
+                    },
+                  ),
+                  trailing: SpStatusPill(
+                    label: switch (syncStatus) {
+                      RealtimeSyncStatus.connected => 'Live',
+                      RealtimeSyncStatus.connecting => 'Syncing',
+                      RealtimeSyncStatus.disconnected => 'Offline',
+                    },
+                    icon: Icons.circle,
+                    tone: switch (syncStatus) {
+                      RealtimeSyncStatus.connected => SpTone.safe,
+                      RealtimeSyncStatus.connecting => SpTone.attention,
+                      RealtimeSyncStatus.disconnected => SpTone.offline,
+                    },
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const _CircularSettingIcon(
+                    icon: Icons.privacy_tip_outlined,
+                  ),
                   title: const Text('Privacy & consent guide'),
                   subtitle: const Text('Review how sharing and encryption work'),
                   trailing: const Icon(Icons.chevron_right_rounded),
@@ -549,9 +626,10 @@ class YouScreen extends ConsumerWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.dns_outlined),
-                  title: const Text('Local server address'),
+                  leading: const _CircularSettingIcon(
+                    icon: Icons.dns_outlined,
+                  ),
+                  title: const Text('Server address'),
                   subtitle: Text(serverUrl),
                   trailing: const Icon(Icons.edit_outlined, size: 20),
                   onTap: () => showServerUrlDialog(context, ref),
@@ -570,7 +648,47 @@ class YouScreen extends ConsumerWidget {
       ),
     );
   }
+}
 
+/// Circular tinted icon badge used across Settings cards for crisp visual
+/// separation and scannability.
+class _CircularSettingIcon extends StatelessWidget {
+  const _CircularSettingIcon({
+    required this.icon,
+    this.tone = SpTone.neutral,
+  });
+
+  final IconData icon;
+  final SpTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final statusColors = context.statusColors;
+    final (bg, fg) = switch (tone) {
+      SpTone.safe => (statusColors.safeContainer, statusColors.safe),
+      SpTone.attention => (
+          statusColors.attentionContainer,
+          statusColors.attention,
+        ),
+      SpTone.emergency => (
+          statusColors.emergencyContainer,
+          statusColors.emergency,
+        ),
+      SpTone.offline => (scheme.surfaceContainerHighest, scheme.onSurfaceVariant),
+      SpTone.neutral => (scheme.surfaceContainerHigh, scheme.onSurface),
+    };
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: bg,
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, size: 19, color: fg),
+    );
+  }
 }
 
 /// Manages Offline GSM SMS Fallback:

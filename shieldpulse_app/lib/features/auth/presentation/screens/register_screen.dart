@@ -204,7 +204,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           ref
                               .read(authControllerProvider.notifier)
                               .clearError();
-                          context.go('/login');
+                          context.pushReplacement('/login');
                         },
                   child: const Text('Already have an account? Sign in'),
                 ),

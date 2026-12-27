@@ -147,7 +147,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ref
                               .read(authControllerProvider.notifier)
                               .clearError();
-                          context.go('/register');
+                          context.pushReplacement('/register');
                         },
                   child: const Text('Create new account'),
                 ),
