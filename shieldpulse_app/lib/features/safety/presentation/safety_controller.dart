@@ -865,8 +865,6 @@ class SafetyController extends Notifier<SafetyState> {
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
       final stillActive = myRemaining.isNotEmpty;
-      final resolveQueuedOffline =
-          record.deliveryState == SosDeliveryState.queuedLocally;
       state = state.copyWith(
         activeSosById: remainingMap,
         resolvingSosIds: {...state.resolvingSosIds}..remove(sosId),
@@ -876,7 +874,7 @@ class SafetyController extends Notifier<SafetyState> {
         clearMyActiveSosEvent: !stillActive,
         mySosDeliveryState: myRemaining.firstOrNull?.deliveryState,
         clearMySosDeliveryState: !stillActive,
-        sosResolveQueuedOffline: resolveQueuedOffline && !stillActive,
+        sosResolveQueuedOffline: false,
         lastCheckInAt: !stillActive ? record.createdAt : state.lastCheckInAt,
         clearError: true,
         isRecordingAudioClue: stillActive ? state.isRecordingAudioClue : false,

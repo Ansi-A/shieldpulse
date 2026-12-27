@@ -1203,7 +1203,7 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
               ? (_lastKnownBatteryPercent! - _lastUploadedBatteryPercent!).abs()
               : 0;
           final sinceUploadMin = now.difference(_lastUploadedAtUtc!).inMinutes;
-          if (movedM < 15.0 && battDelta < 2 && sinceUploadMin < 5) {
+          if (movedM < 15.0 && battDelta < 2 && sinceUploadMin < 2) {
             return;
           }
         }

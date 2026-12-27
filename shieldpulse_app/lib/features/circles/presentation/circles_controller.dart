@@ -186,7 +186,6 @@ class CircleDetailController
             circleId: arg,
           );
       state = AsyncData(fresh);
-      _schedulePendingKeyRotations(fresh);
     } catch (_) {
       // Preserve currently visible detail on transient network hiccups.
     }

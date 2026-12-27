@@ -436,6 +436,7 @@ class RealtimeSyncController extends Notifier<RealtimeSyncStatus> {
               ref.read(safetyRepositoryProvider).markSosDelivered(eventId),
             );
           }
+          final name = (sosEvent['user_full_name'] as String?) ?? 'Circle Member';
           final title = isDeadman
               ? (isLowBattery
                   ? 'SIGNAL LOST (LOW BATTERY): $name'

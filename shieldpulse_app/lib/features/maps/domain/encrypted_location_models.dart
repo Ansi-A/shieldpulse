@@ -136,8 +136,8 @@ class DecryptedMemberLocation {
     final refTime = serverUpdatedAt.toUtc();
     final rawAge = nowUtc.difference(refTime);
     final age = rawAge.isNegative ? Duration.zero : rawAge;
-    if (age.inMinutes < 6) return LocationFreshness.live;
-    if (age.inMinutes < 15) return LocationFreshness.stale;
+    if (age.inMinutes < 3) return LocationFreshness.live;
+    if (age.inMinutes < 12) return LocationFreshness.stale;
     return LocationFreshness.offline;
   }
 

@@ -217,6 +217,7 @@ class SafetyCircleDetail extends SafetyCircleSummary {
     required super.myStatus,
     super.myEncryptedKeyEnvelope,
     required super.keyVersion,
+    super.keyRotationRequired,
     super.inviteCode,
     super.inviteExpiresAt,
     required super.activeMemberCount,
