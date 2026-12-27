@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quietpane_accessibility_description">Allows ShieldPulse to detect the discreet hardware SOS key combo (Volume Down 3x + Volume Up 1x within 2.1s) even when the app is closed or the screen is off. ShieldPulse never reads screen content.</string>
+</resources>

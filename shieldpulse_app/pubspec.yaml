@@ -1,0 +1,45 @@
+name: shieldpulse_app
+description: "ShieldPulse Core — Android-first zero-knowledge personal safety application."
+publish_to: "none"
+version: 1.0.0+6
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.6.2
+  dio: ^5.7.0
+  flutter_secure_storage: ^9.2.2
+  drift: ^2.22.1
+  sqlite3_flutter_libs: ^0.5.24
+  path_provider: ^2.1.5
+  path: ^1.9.0
+  cryptography: ^2.7.0
+  geolocator: ^13.0.2
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  web_socket_channel: ^3.0.1
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^6.0.6
+  flutter_local_notifications: ^18.0.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  drift_dev: ^2.22.1
+  build_runner: ^2.4.13
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/brand/shieldpulse_logo.svg
+    - assets/models/gps_quality_v1.json
+    - assets/models/geofence_filter_v1.json
+    - assets/models/impact_detector_v1.json
+    - assets/models/battery_optimizer_v1.json
