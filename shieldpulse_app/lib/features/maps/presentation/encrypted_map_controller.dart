@@ -540,9 +540,12 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
     // Never turn off live location sharing when switching which circle is
     // viewed on the Map — live sharing continues smoothly across all synced circles.
     _geofenceTracker.clear();
+    final preservedSmsPins = state.memberLocations
+        .where((loc) => loc.isOfflineSmsPin)
+        .toList(growable: false);
     state = state.copyWith(
       selectedCircleId: circleId,
-      memberLocations: const [],
+      memberLocations: preservedSmsPins,
       zones: const [],
       recentAlerts: const [],
       clearError: true,
@@ -1209,10 +1212,30 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
           state = state.copyWith(errorMessage: e.message);
         }
       },
-      onError: (_) {
+      onError: (_) async {
+        final availability =
+            await ref.read(deviceGpsServiceProvider).checkAvailability();
+        final gpsUnavailable = availability != LocationAvailability.ready;
         state = state.copyWith(
-          errorMessage: 'GPS signal temporarily interrupted.',
+          availability: availability,
+          isSharingLive: gpsUnavailable ? false : state.isSharingLive,
+          errorMessage: gpsUnavailable
+              ? 'GPS stopped: Android Location or permission was disabled.'
+              : 'GPS signal temporarily interrupted.',
         );
+      },
+      onDone: () async {
+        if (!state.isSharingLive || _isSignificantMotionSleeping) return;
+        final availability =
+            await ref.read(deviceGpsServiceProvider).checkAvailability();
+        if (availability != LocationAvailability.ready) {
+          state = state.copyWith(
+            availability: availability,
+            isSharingLive: false,
+            errorMessage:
+                'GPS sharing paused because Android Location is unavailable.',
+          );
+        }
       },
     );
   }
@@ -1510,12 +1533,15 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
   /// guards (freshness <= 3 min, accuracy <= 35m, 2 consecutive opposite-side
   /// fixes, Model 2 ML verification, and 3-minute deduplication).
   Future<void> _evaluatePeerZones(DecryptedMemberLocation loc) async {
-    if (loc.isCurrentUser || state.zones.isEmpty) return;
+    if (loc.isCurrentUser || loc.isOfflineSmsPin || state.zones.isEmpty) return;
 
     final nowUtc = DateTime.now().toUtc();
     final fixUtc = loc.capturedAt.toUtc();
+    final serverUtc = loc.serverUpdatedAt.toUtc();
     if (loc.accuracyMeters > 35.0) return;
-    if (nowUtc.difference(fixUtc).inMinutes > 3) return;
+    // QP-ADV-029: Gate freshness by server receipt time so minor peer clock
+    // skew never drops live fixes in Guardian-side zone monitoring.
+    if (nowUtc.difference(serverUtc).inMinutes > 3) return;
 
     // Never double-count the exact same peer GPS packet across periodic polls.
     final lastEvaluated = _lastEvaluatedPeerFixAt[loc.userId];
@@ -1619,7 +1645,9 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       await ref.read(localNotificationServiceProvider).showDecryptedSafetyAlert(
             title: title,
             body: body,
-            dedupKey: 'peer-zone:${loc.userId}:${zone.id}:$direction',
+            // QP-ADV-008: Unique per-transition dedupKey so repeat crossings
+            // later in the session are never permanently silenced.
+            dedupKey: localAlert.id,
             routePayload: '/maps',
           );
     }

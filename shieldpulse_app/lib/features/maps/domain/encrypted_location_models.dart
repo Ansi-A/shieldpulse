@@ -127,10 +127,17 @@ class DecryptedMemberLocation {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
+  bool get isOfflineSmsPin => userId.startsWith('sms-ping-');
+
+  /// Authoritative freshness computed from `serverUpdatedAt` (or receipt time
+  /// for SMS pins) to prevent device clock skew from faking Live/Stale states
+  /// (QP-ADV-029) and aligned with the 5-min Zero-Change Suppressor (QP-ADV-030).
   LocationFreshness freshnessAt(DateTime nowUtc) {
-    final age = nowUtc.difference(capturedAt.toUtc());
-    if (age.inMinutes < 2) return LocationFreshness.live;
-    if (age.inMinutes < 10) return LocationFreshness.stale;
+    final refTime = serverUpdatedAt.toUtc();
+    final rawAge = nowUtc.difference(refTime);
+    final age = rawAge.isNegative ? Duration.zero : rawAge;
+    if (age.inMinutes < 6) return LocationFreshness.live;
+    if (age.inMinutes < 15) return LocationFreshness.stale;
     return LocationFreshness.offline;
   }
 
@@ -143,7 +150,8 @@ class DecryptedMemberLocation {
   }
 
   String relativeAgeLabel(DateTime nowUtc) {
-    final diff = nowUtc.difference(capturedAt.toUtc());
+    final rawDiff = nowUtc.difference(serverUpdatedAt.toUtc());
+    final diff = rawDiff.isNegative ? Duration.zero : rawDiff;
     if (diff.inSeconds < 45) return 'Just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';

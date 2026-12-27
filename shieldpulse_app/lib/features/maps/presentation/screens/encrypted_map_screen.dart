@@ -77,11 +77,14 @@ class _EncryptedMapScreenState extends ConsumerState<EncryptedMapScreen>
   ) {
     SpHaptics.selection();
     final freshness = loc.freshnessAt(nowUtc);
-    final (freshLabel, freshTone) = switch (freshness) {
-      LocationFreshness.live => ('Live GPS', SpTone.safe),
-      LocationFreshness.stale => ('Stale location', SpTone.attention),
-      LocationFreshness.offline => ('Location unavailable', SpTone.offline),
-    };
+    final isSmsPin = loc.isOfflineSmsPin;
+    final (freshLabel, freshTone) = isSmsPin
+        ? ('Offline SMS Snapshot', SpTone.attention)
+        : switch (freshness) {
+            LocationFreshness.live => ('Live GPS', SpTone.safe),
+            LocationFreshness.stale => ('Stale location', SpTone.attention),
+            LocationFreshness.offline => ('Location unavailable', SpTone.offline),
+          };
 
     showModalBottomSheet<void>(
       context: context,
@@ -126,7 +129,9 @@ class _EncryptedMapScreenState extends ConsumerState<EncryptedMapScreen>
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'GPS accuracy: ±${loc.accuracyMeters.round()} m',
+                                  isSmsPin
+                                      ? 'Source: GSM SMS snapshot (accuracy unavailable)'
+                                      : 'GPS accuracy: ±${loc.accuracyMeters.round()} m',
                                   style: Theme.of(sheetCtx).textTheme.bodySmall,
                                 ),
                               ],
@@ -152,10 +157,14 @@ class _EncryptedMapScreenState extends ConsumerState<EncryptedMapScreen>
                               icon: Icons.directions_car_outlined,
                               tone: SpTone.neutral,
                             ),
-                          const SpStatusPill(
-                            label: 'End-to-end encrypted',
-                            icon: Icons.lock_outline_rounded,
-                            tone: SpTone.neutral,
+                          SpStatusPill(
+                            label: isSmsPin
+                                ? 'Plaintext GSM SMS (not E2EE)'
+                                : 'End-to-end encrypted',
+                            icon: isSmsPin
+                                ? Icons.sms_outlined
+                                : Icons.lock_outline_rounded,
+                            tone: isSmsPin ? SpTone.attention : SpTone.neutral,
                           ),
                         ],
                       ),
