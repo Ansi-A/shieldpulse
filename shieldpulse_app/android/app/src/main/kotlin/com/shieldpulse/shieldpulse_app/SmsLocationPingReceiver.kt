@@ -48,23 +48,41 @@ import kotlin.math.abs
 object SmsLocationPingProtocol {
     const val REQ_PREFIX = "SP-LOC-REQ:"
     const val RES_PREFIX = "SP-LOC-RES:"
-    private const val MAX_CLOCK_SKEW_MINUTES = 10L
+    private const val MAX_CLOCK_SKEW_MINUTES = 2L
+    private const val MAC_BYTES = 16 // 128-bit truncated HMAC-SHA256 (22 base64url chars)
 
-    fun computeHmac12(keyB64: String, tsEpochMin: Long): String? {
+    private fun deriveSmsSubkey(circleKeyB64: String): ByteArray? {
         return try {
-            val keyBytes = Base64.decode(keyB64.trim(), Base64.DEFAULT)
-            if (keyBytes.isEmpty()) return null
+            val rawKey = Base64.decode(circleKeyB64.trim(), Base64.DEFAULT)
+            if (rawKey.isEmpty()) return null
             val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
-            val digest = mac.doFinal("$REQ_PREFIX$tsEpochMin".toByteArray(Charsets.UTF_8))
+            mac.init(SecretKeySpec(rawKey, "HmacSHA256"))
+            mac.doFinal("shieldpulse-sms-ping-v2".toByteArray(Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun computeMac128(circleKeyB64: String, message: String): String? {
+        return try {
+            val subkey = deriveSmsSubkey(circleKeyB64) ?: return null
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(subkey, "HmacSHA256"))
+            val digest = mac.doFinal(message.toByteArray(Charsets.UTF_8))
             Base64.encodeToString(
-                digest.copyOf(9),
+                digest.copyOf(MAC_BYTES),
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
             )
         } catch (_: Exception) {
             null
         }
     }
+
+    data class VerifiedPingRequest(
+        val circleKeyB64: String,
+        val tsMin: Long,
+        val nonce: String,
+    )
 
     fun buildPingRequestSms(context: Context, circleId: String?): String? {
         val keys = NativeBlackBoxAudioHelper.loadUnsealedCircleKeys(context)
@@ -87,34 +105,79 @@ object SmsLocationPingProtocol {
         }
         val keyB64 = chosenKeyB64 ?: return null
         val tsMin = System.currentTimeMillis() / 60_000L
-        val tag = computeHmac12(keyB64, tsMin) ?: return null
-        return "$REQ_PREFIX$tsMin:$tag"
+        val nonceBytes = ByteArray(6)
+        java.security.SecureRandom().nextBytes(nonceBytes)
+        val nonce = Base64.encodeToString(
+            nonceBytes,
+            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+        )
+        val tag = computeMac128(keyB64, "REQ:$tsMin:$nonce") ?: return null
+        return "$REQ_PREFIX$tsMin:$nonce:$tag"
     }
 
-    fun verifyPingRequest(context: Context, rawBody: String): Boolean {
+    fun verifyPingRequest(context: Context, rawBody: String): VerifiedPingRequest? {
         val body = rawBody.trim()
-        if (!body.startsWith(REQ_PREFIX)) return false
+        if (!body.startsWith(REQ_PREFIX)) return null
         val rest = body.removePrefix(REQ_PREFIX)
         val parts = rest.split(':')
-        if (parts.size < 2) return false
-        val tsMin = parts[0].trim().toLongOrNull() ?: return false
-        val receivedTag = parts[1].trim()
-        if (receivedTag.length < 10) return false
+        if (parts.size < 3) return null
+        val tsMin = parts[0].trim().toLongOrNull() ?: return null
+        val nonce = parts[1].trim()
+        val receivedTag = parts[2].trim()
+        if (nonce.length < 6 || receivedTag.length < 20) return null
 
         val nowMin = System.currentTimeMillis() / 60_000L
         if (abs(nowMin - tsMin) > MAX_CLOCK_SKEW_MINUTES) {
-            return false
+            return null
+        }
+
+        // QP-ADV-003: Reject replayed (tsMin, nonce) tokens across the skew window.
+        val prefs = context.getSharedPreferences(MainActivity.COVERT_PREFS, Context.MODE_PRIVATE)
+        val replayKey = "$tsMin:$nonce"
+        val existingSet = prefs.getStringSet("seen_sms_ping_nonces", emptySet()) ?: emptySet()
+        if (existingSet.contains(replayKey)) {
+            return null
         }
 
         val keys = NativeBlackBoxAudioHelper.loadUnsealedCircleKeys(context)
-        if (keys.length() == 0) return false
+        if (keys.length() == 0) return null
         val receivedBytes = receivedTag.toByteArray(Charsets.UTF_8)
 
         for (i in 0 until keys.length()) {
             val entry = keys.optJSONObject(i) ?: continue
             val keyB64 = entry.optString("key_b64").trim()
             if (keyB64.isEmpty()) continue
-            val expected = computeHmac12(keyB64, tsMin) ?: continue
+            val expected = computeMac128(keyB64, "REQ:$tsMin:$nonce") ?: continue
+            if (MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), receivedBytes)) {
+                val pruned = existingSet
+                    .filter { k ->
+                        val kTs = k.substringBefore(':').toLongOrNull() ?: 0L
+                        abs(nowMin - kTs) <= MAX_CLOCK_SKEW_MINUTES + 1L
+                    }
+                    .toMutableSet()
+                pruned.add(replayKey)
+                prefs.edit().putStringSet("seen_sms_ping_nonces", pruned).apply()
+                return VerifiedPingRequest(keyB64, tsMin, nonce)
+            }
+        }
+        return null
+    }
+
+    fun verifyPingReplyTag(
+        context: Context,
+        corePayload: String,
+        nonce: String,
+        receivedTag: String,
+    ): Boolean {
+        if (nonce.length < 6 || receivedTag.length < 20) return false
+        val keys = NativeBlackBoxAudioHelper.loadUnsealedCircleKeys(context)
+        if (keys.length() == 0) return false
+        val receivedBytes = receivedTag.toByteArray(Charsets.UTF_8)
+        for (i in 0 until keys.length()) {
+            val entry = keys.optJSONObject(i) ?: continue
+            val keyB64 = entry.optString("key_b64").trim()
+            if (keyB64.isEmpty()) continue
+            val expected = computeMac128(keyB64, "RES:$corePayload:$nonce") ?: continue
             if (MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), receivedBytes)) {
                 return true
             }
@@ -122,30 +185,47 @@ object SmsLocationPingProtocol {
         return false
     }
 
-    fun parsePingReply(rawBody: String): JSONObject? {
+    fun parsePingReply(context: Context, rawBody: String): JSONObject? {
         val body = rawBody.trim()
         if (!body.startsWith(RES_PREFIX)) return null
         val rest = body.removePrefix(RES_PREFIX)
         val segments = rest.split('|')
-        if (segments.isEmpty()) return null
-        val coordParts = segments[0].trim().split(',')
+        if (segments.size < 4) return null
+
+        val coordField = segments[0].trim()
+        val batField = segments[1].trim()
+        val nonce = segments[2].trim()
+        val macTag = segments[3].trim()
+
+        // QP-ADV-019: Require valid 128-bit HMAC under a local circle key.
+        if (!verifyPingReplyTag(context, "$coordField|$batField", nonce, macTag)) {
+            return null
+        }
+
+        var batteryPct: Int? = null
+        if (batField.startsWith("Bat:", ignoreCase = true)) {
+            val num = batField.substring(4).replace("%", "").trim().toIntOrNull()
+            if (num != null && num in 0..100) {
+                batteryPct = num
+            }
+        }
+
+        if (coordField == "NO_GPS") {
+            return JSONObject().apply {
+                put("noGps", true)
+                if (batteryPct != null) put("batteryPercent", batteryPct)
+                put("rawMessage", body)
+            }
+        }
+
+        val coordParts = coordField.split(',')
         if (coordParts.size != 2) return null
         val lat = coordParts[0].trim().toDoubleOrNull() ?: return null
         val lng = coordParts[1].trim().toDoubleOrNull() ?: return null
         if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return null
 
-        var batteryPct: Int? = null
-        for (seg in segments.drop(1)) {
-            val s = seg.trim()
-            if (s.startsWith("Bat:", ignoreCase = true)) {
-                val num = s.substring(4).replace("%", "").trim().toIntOrNull()
-                if (num != null && num in 0..100) {
-                    batteryPct = num
-                }
-            }
-        }
-
         return JSONObject().apply {
+            put("noGps", false)
             put("latitude", lat)
             put("longitude", lng)
             if (batteryPct != null) put("batteryPercent", batteryPct)
@@ -213,9 +293,7 @@ class SmsLocationPingReceiver : BroadcastReceiver() {
             return
         }
 
-        if (!SmsLocationPingProtocol.verifyPingRequest(context, fullBody)) {
-            return
-        }
+        val verified = SmsLocationPingProtocol.verifyPingRequest(context, fullBody) ?: return
         prefs.edit().putLong("last_sms_ping_reply_ms", now).apply()
 
         val pendingResult = goAsync()
@@ -234,19 +312,20 @@ class SmsLocationPingReceiver : BroadcastReceiver() {
                 val loc = acquireFreshOrLastLocation(appCtx)
                 val batteryPct = readBatteryPercent(appCtx)
                 val batPart = if (batteryPct != null) "Bat:${batteryPct}%" else "Bat:--"
-                val replyBody = if (loc != null) {
-                    String.format(
-                        Locale.US,
-                        "%s%.5f,%.5f|%s|https://maps.google.com/?q=%.5f,%.5f",
-                        SmsLocationPingProtocol.RES_PREFIX,
-                        loc.latitude,
-                        loc.longitude,
-                        batPart,
-                        loc.latitude,
-                        loc.longitude,
-                    )
+                val coordField = if (loc != null) {
+                    String.format(Locale.US, "%.5f,%.5f", loc.latitude, loc.longitude)
                 } else {
-                    "${SmsLocationPingProtocol.RES_PREFIX}NO_GPS|$batPart|ShieldPulse: GPS unavailable right now"
+                    "NO_GPS"
+                }
+                val core = "$coordField|$batPart"
+                val macTag = SmsLocationPingProtocol.computeMac128(
+                    verified.circleKeyB64,
+                    "RES:$core:${verified.nonce}",
+                ) ?: return@execute
+                val replyBody = if (loc != null) {
+                    "${SmsLocationPingProtocol.RES_PREFIX}$core|${verified.nonce}|$macTag|https://maps.google.com/?q=$coordField"
+                } else {
+                    "${SmsLocationPingProtocol.RES_PREFIX}$core|${verified.nonce}|$macTag"
                 }
 
                 val sent = OfflineSmsHelper.sendSms(appCtx, sender, replyBody, simSlot)
@@ -277,21 +356,20 @@ class SmsLocationPingReceiver : BroadcastReceiver() {
         sender: String,
         fullBody: String,
     ) {
-        if (fullBody.trim().startsWith("SP-LOC-RES:NO_GPS")) {
-            val batMatch = Regex("Bat:(\\d+)%").find(fullBody)
-            val batLabel = batMatch?.groupValues?.getOrNull(1)?.let { " • Bat $it%" } ?: ""
+        val parsed = SmsLocationPingProtocol.parsePingReply(context, fullBody) ?: return
+        val batteryPct = if (parsed.has("batteryPercent")) parsed.optInt("batteryPercent") else null
+        val batLabel = if (batteryPct != null) " • Bat $batteryPct%" else ""
+        if (parsed.optBoolean("noGps", false)) {
             showLocalNotification(
                 context = context.applicationContext,
                 notificationId = 8402,
                 title = "Offline SMS Reply (No GPS)",
-                body = "From $sender$batLabel: phone is reachable via SMS, but GPS lock is currently unavailable.",
+                body = "From $sender$batLabel: device reachable via SMS, GPS currently unavailable.",
             )
             return
         }
-        val parsed = SmsLocationPingProtocol.parsePingReply(fullBody) ?: return
         val lat = parsed.optDouble("latitude")
         val lng = parsed.optDouble("longitude")
-        val batteryPct = if (parsed.has("batteryPercent")) parsed.optInt("batteryPercent") else null
         val timestampMs = System.currentTimeMillis()
 
         parsed.put("senderPhone", sender)
@@ -308,7 +386,6 @@ class SmsLocationPingReceiver : BroadcastReceiver() {
             receivedAtMs = timestampMs,
         )
 
-        val batLabel = if (batteryPct != null) " • Bat $batteryPct%" else ""
         showLocalNotification(
             context = context.applicationContext,
             notificationId = 8402,
