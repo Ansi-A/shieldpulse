@@ -125,6 +125,7 @@ class SafetyCircleSummary {
     required this.myStatus,
     this.myEncryptedKeyEnvelope,
     required this.keyVersion,
+    this.keyRotationRequired = false,
     this.inviteCode,
     this.inviteExpiresAt,
     required this.activeMemberCount,
@@ -143,6 +144,7 @@ class SafetyCircleSummary {
   final String myStatus;
   final String? myEncryptedKeyEnvelope;
   final int keyVersion;
+  final bool keyRotationRequired;
   final String? inviteCode;
   final DateTime? inviteExpiresAt;
   final int activeMemberCount;
@@ -169,6 +171,7 @@ class SafetyCircleSummary {
       myStatus: myStatus,
       myEncryptedKeyEnvelope: myEncryptedKeyEnvelope,
       keyVersion: keyVersion,
+      keyRotationRequired: keyRotationRequired,
       inviteCode: inviteCode,
       inviteExpiresAt: inviteExpiresAt,
       activeMemberCount: activeMemberCount,
@@ -190,6 +193,7 @@ class SafetyCircleSummary {
       myStatus: json['my_status'] as String,
       myEncryptedKeyEnvelope: json['my_encrypted_key_envelope'] as String?,
       keyVersion: (json['key_version'] as num?)?.toInt() ?? 1,
+      keyRotationRequired: (json['key_rotation_required'] as bool?) ?? false,
       inviteCode: json['invite_code'] as String?,
       inviteExpiresAt: json['invite_expires_at'] is String
           ? DateTime.tryParse(json['invite_expires_at'] as String)
@@ -247,6 +251,7 @@ class SafetyCircleDetail extends SafetyCircleSummary {
       myStatus: myStatus,
       myEncryptedKeyEnvelope: myEncryptedKeyEnvelope,
       keyVersion: keyVersion,
+      keyRotationRequired: keyRotationRequired,
       inviteCode: inviteCode,
       inviteExpiresAt: inviteExpiresAt,
       activeMemberCount: activeMemberCount,

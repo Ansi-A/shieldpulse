@@ -103,6 +103,7 @@ def _build_circle_summary(
         my_status=membership.status,
         my_encrypted_key_envelope=membership.encrypted_key_envelope if is_active else None,
         key_version=circle.key_version,
+        key_rotation_required=bool(circle.key_rotation_required) if is_active else False,
         invite_code=circle.invite_code if is_active else None,
         invite_expires_at=_as_utc(circle.invite_expires_at) if is_active else None,
         active_member_count=active_count,
@@ -634,7 +635,16 @@ def remove_member(
         )
 
     removed_user_id = target.user_id
+    was_active_target = target.status == "active"
     db.delete(target)
+    # QP-ADV-002 & QP-ADV-017: Persist durable key_rotation_required flag and
+    # immediately rotate invite_code so removed members cannot rejoin-spam.
+    if was_active_target:
+        circle.key_rotation_required = True
+    circle.invite_code = _generate_invite_code(db)
+    circle.invite_expires_at = _utc_now() + timedelta(hours=72)
+    circle.updated_at = _utc_now()
+    db.add(circle)
     # SP-003: Remove any stored encrypted location packet for the removed member.
     removed_loc = db.scalar(
         select(EncryptedCircleLocation).where(
@@ -701,6 +711,7 @@ def rotate_circle_key(
     now = _utc_now()
     next_version = circle.key_version + 1
     circle.key_version = next_version
+    circle.key_rotation_required = False
     circle.updated_at = now
     db.add(circle)
 
@@ -751,6 +762,15 @@ def leave_circle(
     ]
     was_active_member = membership.status == "active"
     db.delete(membership)
+    # QP-ADV-002 & QP-ADV-017: Durably mark key rotation required and rotate
+    # invite_code when an active member departs so rotation survives owner
+    # disconnect or backend restart and departed members cannot rejoin with old code.
+    if was_active_member:
+        circle.key_rotation_required = True
+        circle.invite_code = _generate_invite_code(db)
+        circle.invite_expires_at = _utc_now() + timedelta(hours=72)
+        circle.updated_at = _utc_now()
+        db.add(circle)
     # SP-003: Remove departing user's encrypted location packet cleanly.
     departed_loc = db.scalar(
         select(EncryptedCircleLocation).where(

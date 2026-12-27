@@ -1392,7 +1392,7 @@ def upload_sos_audio_clue(
     db: Session = Depends(get_db),
 ) -> SosAudioClueResponse:
     event = db.get(SafetyEvent, event_id)
-    if event is None or event.event_type != "sos_triggered":
+    if event is None or event.event_type not in _EMERGENCY_EVENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="SOS event not found.",
@@ -1419,6 +1419,17 @@ def upload_sos_audio_clue(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active circle membership is required to upload circle-encrypted audio.",
+        )
+    from app.models.circle import Circle
+
+    target_circle = db.get(Circle, payload.circle_id)
+    if target_circle is not None and payload.key_version != target_circle.key_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Circle key version mismatch (expected v{target_circle.key_version}, "
+                f"received v{payload.key_version}). Sync your circle key before uploading audio."
+            ),
         )
 
     existing_clues = len(

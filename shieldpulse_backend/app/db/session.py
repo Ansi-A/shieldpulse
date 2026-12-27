@@ -110,6 +110,17 @@ def init_db() -> None:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE users ADD COLUMN public_key_b64 TEXT"))
 
+    # QP-ADV-002 non-destructive upgrade: durable key_rotation_required flag on circles.
+    if "circles" in tables:
+        circle_columns = {col["name"] for col in inspector.get_columns("circles")}
+        if "key_rotation_required" not in circle_columns:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE circles ADD COLUMN key_rotation_required BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+
     # SP-002 non-destructive upgrade: add client_event_id deduplication column to safety_events.
     if "safety_events" in tables:
         safety_columns = {col["name"] for col in inspector.get_columns("safety_events")}

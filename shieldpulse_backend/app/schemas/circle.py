@@ -179,6 +179,7 @@ class CircleSummaryResponse(BaseModel):
     my_status: str
     my_encrypted_key_envelope: Optional[str] = None
     key_version: int
+    key_rotation_required: bool = False
     invite_code: Optional[str] = None
     invite_expires_at: Optional[datetime] = None
     active_member_count: int

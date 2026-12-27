@@ -48,10 +48,27 @@ class CirclesListController extends AsyncNotifier<List<SafetyCircleSummary>> {
     if (authState.status != AuthStatus.authenticated || user == null) {
       return const [];
     }
-    return ref.read(circlesRepositoryProvider).fetchCircles(
+    final circles = await ref.read(circlesRepositoryProvider).fetchCircles(
           userId: user.id,
           knownServerPublicKey: user.publicKeyBase64,
         );
+    _schedulePendingKeyRotations(circles);
+    return circles;
+  }
+
+  /// QP-ADV-002: If any circle owned by this user has `keyRotationRequired`
+  /// persisted on the server (e.g. a member left while owner was offline or
+  /// during a backend restart), automatically rotate the circle key now.
+  void _schedulePendingKeyRotations(List<SafetyCircleSummary> circles) {
+    for (final c in circles) {
+      if (c.isOwner && c.isActive && c.keyRotationRequired) {
+        Future.microtask(
+          () => ref
+              .read(circleDetailControllerProvider(c.id).notifier)
+              .autoRotateKeyAfterDeparture(),
+        );
+      }
+    }
   }
 
   Future<void> refresh() async {
@@ -82,6 +99,7 @@ class CirclesListController extends AsyncNotifier<List<SafetyCircleSummary>> {
             knownServerPublicKey: user.publicKeyBase64,
           );
       state = AsyncData(fresh);
+      _schedulePendingKeyRotations(fresh);
     } catch (_) {
       // Keep current rendered data if a background refresh fails transiently.
     }
@@ -168,6 +186,7 @@ class CircleDetailController
             circleId: arg,
           );
       state = AsyncData(fresh);
+      _schedulePendingKeyRotations(fresh);
     } catch (_) {
       // Preserve currently visible detail on transient network hiccups.
     }
