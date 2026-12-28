@@ -238,7 +238,9 @@ class RealtimeSyncController extends Notifier<RealtimeSyncStatus> {
       // so reconnecting guardians never miss an active emergency (QP-ADV-004).
       Future.microtask(() async {
         if (_disposed) return;
-        await ref.read(offlineSyncQueueProvider).flushQueue();
+        await ref
+            .read(offlineSyncQueueProvider)
+            .flushQueue(ignoreBackoff: true);
         if (_disposed) return;
         await ref.read(circlesListControllerProvider.notifier).silentRefresh();
         if (_disposed) return;

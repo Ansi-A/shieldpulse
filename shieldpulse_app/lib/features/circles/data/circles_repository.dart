@@ -291,11 +291,24 @@ class CirclesRepository {
         await _upsertSingleCachedCircle(resolved);
 
         if (_offlineSyncQueue != null) {
+          // Ensure our X25519 public key uploads BEFORE /circles/join replays
+          // so the circle owner can approve immediately with zero race condition.
+          final identity = await _keyExchange.ensureIdentityKeyPair(userId);
+          if (knownServerPublicKey != identity.publicKeyBase64) {
+            await _offlineSyncQueue.enqueue(
+              actionType: 'public_key_sync',
+              httpMethod: 'PUT',
+              endpointPath: '${AppConfig.apiV1Path}/users/me/public-key',
+              body: {'public_key_b64': identity.publicKeyBase64},
+              deduplicateIdentical: true,
+            );
+          }
           await _offlineSyncQueue.enqueue(
             actionType: 'circle_join',
             httpMethod: 'POST',
             endpointPath: '${AppConfig.apiV1Path}/circles/join',
             body: {'invite_code': parsed.inviteCode},
+            deduplicateIdentical: true,
           );
         }
         return CircleJoinResult(circle: resolved, pairedOffline: true);

@@ -73,12 +73,26 @@ class OfflineSyncQueueService {
     required String httpMethod,
     required String endpointPath,
     required Map<String, dynamic> body,
+    bool deduplicateIdentical = false,
   }) async {
+    final payloadJson = jsonEncode(body);
+    if (deduplicateIdentical) {
+      final existing = await _database.getPendingSyncActions();
+      final alreadyQueued = existing.any(
+        (row) =>
+            row.actionType == actionType &&
+            row.endpointPath == endpointPath &&
+            row.payloadJson == payloadJson,
+      );
+      if (alreadyQueued) {
+        return;
+      }
+    }
     await _database.enqueuePendingSyncAction(
       actionType: actionType,
       httpMethod: httpMethod.toUpperCase(),
       endpointPath: endpointPath,
-      payloadJson: jsonEncode(body),
+      payloadJson: payloadJson,
     );
     await refreshCount();
   }
