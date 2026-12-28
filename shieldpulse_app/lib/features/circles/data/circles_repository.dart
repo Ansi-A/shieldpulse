@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,7 +8,21 @@ import '../../../core/config/app_config.dart';
 import '../../../core/crypto/circle_key_exchange.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/offline_sync_queue.dart';
+import '../../../core/storage/secure_storage_service.dart';
 import '../domain/circle_models.dart';
+import '../domain/invite_qr_codec.dart';
+
+/// Outcome of joining a circle via QR scan (works seamlessly online or offline).
+class CircleJoinResult {
+  const CircleJoinResult({
+    required this.circle,
+    required this.pairedOffline,
+  });
+
+  final SafetyCircleSummary circle;
+  final bool pairedOffline;
+}
 
 /// Coordinates Trusted Safety Circle APIs, client-side zero-knowledge
 /// X25519 + AES-256-GCM key exchange, and local Drift metadata caching.
@@ -14,13 +31,19 @@ class CirclesRepository {
     required ApiClient apiClient,
     required CircleKeyExchangeService keyExchange,
     required AppDatabase database,
+    SecureStorageService? secureStorage,
+    OfflineSyncQueueService? offlineSyncQueue,
   })  : _apiClient = apiClient,
         _keyExchange = keyExchange,
-        _database = database;
+        _database = database,
+        _secureStorage = secureStorage,
+        _offlineSyncQueue = offlineSyncQueue;
 
   final ApiClient _apiClient;
   final CircleKeyExchangeService _keyExchange;
   final AppDatabase _database;
+  final SecureStorageService? _secureStorage;
+  final OfflineSyncQueueService? _offlineSyncQueue;
 
   /// Ensures this device has an X25519 identity keypair and uploads its
   /// public key to the backend (private key NEVER leaves device).
@@ -91,11 +114,64 @@ class CirclesRepository {
     required String userId,
     required String circleId,
   }) async {
-    final json = await _apiClient.getJson(
-      '${AppConfig.apiV1Path}/circles/$circleId',
-    );
-    final raw = SafetyCircleDetail.fromJson(json);
-    return _hydrateDetail(userId, raw);
+    try {
+      final json = await _apiClient.getJson(
+        '${AppConfig.apiV1Path}/circles/$circleId',
+      );
+      if (_secureStorage != null) {
+        try {
+          await _secureStorage.writeCachedCircleDetailJson(
+            userId,
+            circleId,
+            jsonEncode(json),
+          );
+        } catch (_) {}
+      }
+      final raw = SafetyCircleDetail.fromJson(json);
+      return await _hydrateDetail(userId, raw);
+    } on ApiException catch (error) {
+      if (error.isNetworkError) {
+        // 1. Try full encrypted cached detail snapshot first.
+        if (_secureStorage != null) {
+          try {
+            final cachedRaw = await _secureStorage.readCachedCircleDetailJson(
+              userId,
+              circleId,
+            );
+            if (cachedRaw != null && cachedRaw.isNotEmpty) {
+              final decoded = jsonDecode(cachedRaw) as Map<String, dynamic>;
+              return await _hydrateDetail(
+                userId,
+                SafetyCircleDetail.fromJson(decoded),
+              );
+            }
+          } catch (_) {}
+        }
+        // 2. Fall back to Drift circle summary so opening a circle offline never
+        //    shows a dead error wall.
+        final cachedCircles = await _database.getCachedCircles();
+        final match = cachedCircles.where((c) => c.id == circleId).firstOrNull;
+        if (match != null) {
+          final fallbackDetail = SafetyCircleDetail(
+            id: match.id,
+            name: match.name,
+            description: match.description,
+            ownerId: match.ownerId,
+            myRole: match.myRole,
+            myStatus: match.myStatus,
+            keyVersion: match.keyVersion,
+            inviteCode: match.inviteCode,
+            inviteExpiresAt: match.inviteExpiresAt,
+            activeMemberCount: match.activeMemberCount,
+            pendingMemberCount: match.pendingMemberCount,
+            createdAt: match.createdAt,
+            members: const [],
+          );
+          return _hydrateDetail(userId, fallbackDetail);
+        }
+      }
+      rethrow;
+    }
   }
 
   /// Creates a new circle with a freshly generated 256-bit AES-256-GCM key.
@@ -156,6 +232,76 @@ class CirclesRepository {
     );
     final summary = SafetyCircleSummary.fromJson(json);
     return _resolveLocalKeyState(userId, summary);
+  }
+
+  /// Joins a circle from a scanned QR payload — works seamlessly BOTH online
+  /// and completely offline.
+  ///
+  /// When the QR contains a direct in-person Circle Key bundle:
+  /// 1. Saves the 32-byte Circle Key locally right away (so Cellular Locate
+  ///    works immediately even with zero internet).
+  /// 2. Attempts normal online `/circles/join`.
+  /// 3. If offline, caches the circle locally AND queues `/circles/join` in
+  ///    [OfflineSyncQueue] so the server registers membership automatically
+  ///    the moment internet returns.
+  Future<CircleJoinResult> joinWithQrPayload({
+    required String userId,
+    required ParsedInviteQr parsed,
+    String? knownServerPublicKey,
+  }) async {
+    final keyBytes = parsed.decodeCircleKeyBytes();
+    final keyVersion = parsed.keyVersion ?? 1;
+    if (keyBytes != null && parsed.circleId != null) {
+      await _keyExchange.saveCircleKey(
+        userId: userId,
+        circleId: parsed.circleId!,
+        circleKey: SecretKey(keyBytes),
+        keyVersion: keyVersion,
+      );
+    }
+
+    try {
+      final summary = await joinCircle(
+        userId: userId,
+        inviteCode: parsed.inviteCode,
+        knownServerPublicKey: knownServerPublicKey,
+      );
+      return CircleJoinResult(circle: summary, pairedOffline: false);
+    } on ApiException catch (error) {
+      if (error.isNetworkError &&
+          keyBytes != null &&
+          parsed.circleId != null) {
+        final now = DateTime.now().toUtc();
+        final offlineSummary = SafetyCircleSummary(
+          id: parsed.circleId!,
+          name: parsed.circleName ?? 'Trusted Circle',
+          description: parsed.ownerName != null
+              ? 'Paired offline with ${parsed.ownerName}'
+              : 'Paired offline • Will sync when online',
+          ownerId: 'offline-owner',
+          myRole: 'member',
+          myStatus: 'active',
+          keyVersion: keyVersion,
+          inviteCode: parsed.inviteCode,
+          activeMemberCount: 2,
+          pendingMemberCount: 0,
+          createdAt: now,
+        );
+        final resolved = await _resolveLocalKeyState(userId, offlineSummary);
+        await _upsertSingleCachedCircle(resolved);
+
+        if (_offlineSyncQueue != null) {
+          await _offlineSyncQueue.enqueue(
+            actionType: 'circle_join',
+            httpMethod: 'POST',
+            endpointPath: '${AppConfig.apiV1Path}/circles/join',
+            body: {'invite_code': parsed.inviteCode},
+          );
+        }
+        return CircleJoinResult(circle: resolved, pairedOffline: true);
+      }
+      rethrow;
+    }
   }
 
   /// Owner approves a pending member by sealing the local AES-256-GCM circle
@@ -416,6 +562,45 @@ class CirclesRepository {
         .toList(growable: false);
     await _database.replaceCachedCircles(companions);
   }
+  Future<void> _upsertSingleCachedCircle(SafetyCircleSummary circle) async {
+    final existing = await _database.getCachedCircles();
+    final now = DateTime.now().toUtc();
+    final companions = <CachedCirclesCompanion>[
+      for (final row in existing)
+        if (row.id != circle.id)
+          CachedCirclesCompanion(
+            id: Value(row.id),
+            ownerId: Value(row.ownerId),
+            name: Value(row.name),
+            description: Value(row.description),
+            myRole: Value(row.myRole),
+            myStatus: Value(row.myStatus),
+            keyVersion: Value(row.keyVersion),
+            inviteCode: Value(row.inviteCode),
+            inviteExpiresAt: Value(row.inviteExpiresAt),
+            activeMemberCount: Value(row.activeMemberCount),
+            pendingMemberCount: Value(row.pendingMemberCount),
+            createdAt: Value(row.createdAt),
+            syncedAt: Value(row.syncedAt),
+          ),
+      CachedCirclesCompanion(
+        id: Value(circle.id),
+        ownerId: Value(circle.ownerId),
+        name: Value(circle.name),
+        description: Value(circle.description),
+        myRole: Value(circle.myRole),
+        myStatus: Value(circle.myStatus),
+        keyVersion: Value(circle.keyVersion),
+        inviteCode: Value(circle.inviteCode),
+        inviteExpiresAt: Value(circle.inviteExpiresAt),
+        activeMemberCount: Value(circle.activeMemberCount),
+        pendingMemberCount: Value(circle.pendingMemberCount),
+        createdAt: Value(circle.createdAt),
+        syncedAt: Value(now),
+      ),
+    ];
+    await _database.replaceCachedCircles(companions);
+  }
 }
 
 final circlesRepositoryProvider = Provider<CirclesRepository>((ref) {
@@ -423,5 +608,7 @@ final circlesRepositoryProvider = Provider<CirclesRepository>((ref) {
     apiClient: ref.read(apiClientProvider),
     keyExchange: ref.read(circleKeyExchangeProvider),
     database: ref.read(appDatabaseProvider),
+    secureStorage: ref.read(secureStorageProvider),
+    offlineSyncQueue: ref.read(offlineSyncQueueProvider),
   );
 });

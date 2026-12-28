@@ -49,8 +49,8 @@ class _ServerUrlDialogState extends ConsumerState<_ServerUrlDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Enter your FastAPI server address for local Wi-Fi testing '
-                '(e.g. http://192.168.1.10:8000).',
+                'Enter your ShieldPulse server address '
+                '(e.g. http://192.168.1.10:8000 or your HTTPS tunnel URL).',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),

@@ -22,6 +22,7 @@ class SecureStorageService {
   static const String _circleKeyPrefix = 'sp_circle_aes256_';
   static const String _activeCheckInPrefix = 'sp_active_checkin_';
   static const String _activeTripPrefix = 'sp_active_trip_';
+  static const String _cachedCircleDetailPrefix = 'sp_circle_detail_v1_';
   static const String _liveSharingPrefix = 'sp_live_sharing_';
   static const String _themeModeKey = 'sp_pref_theme_mode';
   static const String _reducedMotionKey = 'sp_pref_reduced_motion';
@@ -156,6 +157,19 @@ class SecureStorageService {
 
   Future<void> deleteActiveMonitoredTripJson(String userId) =>
       _storage.delete(key: '$_activeTripPrefix$userId');
+
+  Future<String?> readCachedCircleDetailJson(String userId, String circleId) =>
+      _storage.read(key: '$_cachedCircleDetailPrefix${userId}_$circleId');
+
+  Future<void> writeCachedCircleDetailJson(
+    String userId,
+    String circleId,
+    String json,
+  ) =>
+      _storage.write(
+        key: '$_cachedCircleDetailPrefix${userId}_$circleId',
+        value: json,
+      );
 
   /// Persisted user intent for continuous live GPS sharing across restarts.
   /// Returns `null` when the user has never explicitly paused or toggled it.

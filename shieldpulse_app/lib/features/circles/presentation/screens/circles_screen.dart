@@ -7,8 +7,12 @@ import '../../../../core/network/realtime_sync_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/sp_components.dart';
 import '../../../../core/widgets/status_badge.dart';
+import '../../../auth/presentation/auth_controller.dart';
+import '../../../maps/presentation/encrypted_map_controller.dart';
 import '../../../safety/domain/safety_decision_engine.dart';
+import '../../data/circles_repository.dart';
 import '../../domain/circle_models.dart';
+import '../../domain/invite_qr_codec.dart';
 import '../circles_controller.dart';
 import 'qr_invite_scanner_screen.dart';
 
@@ -50,13 +54,67 @@ class CirclesScreen extends ConsumerWidget {
   }
 
   Future<void> _scanQrAndJoin(BuildContext context, WidgetRef ref) async {
-    final scannedCode = await Navigator.of(context).push<String>(
+    final scannedRaw = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => const QrInviteScannerScreen(),
       ),
     );
-    if (scannedCode == null || !context.mounted) return;
-    await _showJoinCircleDialog(context, initialCode: scannedCode);
+    if (scannedRaw == null || !context.mounted) return;
+
+    final parsed = InviteQrCodec.parsePayload(scannedRaw);
+    if (parsed == null) return;
+
+    // If the scanned QR carries a direct in-person Circle Key bundle, pair
+    // seamlessly right now (works identically both online AND offline, and
+    // auto-queues server registration when offline).
+    if (parsed.hasOfflineKeyBundle) {
+      final user = ref.read(authControllerProvider).user;
+      if (user != null) {
+        try {
+          final result = await ref
+              .read(circlesRepositoryProvider)
+              .joinWithQrPayload(
+                userId: user.id,
+                parsed: parsed,
+                knownServerPublicKey: user.publicKeyBase64,
+              );
+          await ref.read(circlesListControllerProvider.notifier).refresh();
+          await ref
+              .read(encryptedMapControllerProvider.notifier)
+              .syncAfterCircleChange(preferredCircleId: result.circle.id);
+          if (!context.mounted) return;
+          final messenger = ScaffoldMessenger.of(context);
+          messenger.clearSnackBars();
+          messenger.showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              dismissDirection: DismissDirection.horizontal,
+              duration: const Duration(seconds: 5),
+              content: Text(
+                result.pairedOffline
+                    ? 'Paired offline with "${result.circle.name}" — Cellular Locate works now, and your circle will sync automatically once online.'
+                    : 'Connected to "${result.circle.name}". Encryption keys synced!',
+              ),
+            ),
+          );
+          return;
+        } on ApiException catch (e) {
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              dismissDirection: DismissDirection.horizontal,
+              duration: const Duration(seconds: 5),
+              backgroundColor: AppColors.statusEmergency,
+              content: Text(e.message),
+            ),
+          );
+          return;
+        }
+      }
+    }
+
+    await _showJoinCircleDialog(context, initialCode: parsed.inviteCode);
   }
 
   @override

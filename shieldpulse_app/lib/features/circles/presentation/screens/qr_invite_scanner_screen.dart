@@ -77,10 +77,10 @@ class _QrInviteScannerScreenState extends ConsumerState<QrInviteScannerScreen>
     for (final barcode in capture.barcodes) {
       final rawValue = barcode.rawValue;
       if (rawValue == null) continue;
-      final inviteCode = InviteQrCodec.parseInviteCode(rawValue);
-      if (inviteCode != null) {
+      final parsed = InviteQrCodec.parsePayload(rawValue);
+      if (parsed != null) {
         _hasPopped = true;
-        Navigator.of(context).pop(inviteCode);
+        Navigator.of(context).pop(rawValue.trim());
         return;
       }
     }

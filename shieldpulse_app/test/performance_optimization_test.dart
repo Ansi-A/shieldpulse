@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shieldpulse_app/core/crypto/circle_key_exchange.dart';
 import 'package:shieldpulse_app/core/storage/secure_storage_service.dart';
+import 'package:shieldpulse_app/features/circles/domain/invite_qr_codec.dart';
 import 'package:shieldpulse_app/features/maps/domain/ml/on_device_ml_bundle.dart';
 
 class _CountingStorage extends SecureStorageService {
@@ -178,6 +179,48 @@ void main() {
       final cached = await service.ensureIdentityKeyPair('user-retry');
       expect(cached.fingerprint, recovered.fingerprint);
       expect(storage.readCount, 2);
+    });
+  });
+
+  group('Offline QR Pairing Codec', () {
+    test('round-trips 32-byte Circle Key bundle and stays backward compatible',
+        () {
+      final rawKey = List<int>.generate(32, (i) => (i * 7 + 3) & 0xff);
+      final encoded = InviteQrCodec.encodeOfflinePairingUri(
+        inviteCode: 'sp-8f4k-2m9q',
+        circleId: 'circle-abc',
+        circleName: 'Family Vault',
+        keyVersion: 2,
+        circleKeyBytes: rawKey,
+        ownerName: 'Muhammad',
+      );
+
+      final parsed = InviteQrCodec.parsePayload(encoded);
+      expect(parsed, isNotNull);
+      expect(parsed!.inviteCode, 'SP-8F4K-2M9Q');
+      expect(parsed.circleId, 'circle-abc');
+      expect(parsed.circleName, 'Family Vault');
+      expect(parsed.keyVersion, 2);
+      expect(parsed.ownerName, 'Muhammad');
+      expect(parsed.hasOfflineKeyBundle, isTrue);
+      expect(parsed.decodeCircleKeyBytes(), rawKey);
+
+      // Legacy plain code still parses cleanly without offline key bundle
+      final legacy = InviteQrCodec.parsePayload('SP-1234-ABCD');
+      expect(legacy, isNotNull);
+      expect(legacy!.inviteCode, 'SP-1234-ABCD');
+      expect(legacy.hasOfflineKeyBundle, isFalse);
+      expect(legacy.decodeCircleKeyBytes(), isNull);
+    });
+
+    test('rejects malformed or wrong-length offline key bundle', () {
+      final bad = InviteQrCodec.parsePayload(
+        'shieldpulse://join?code=SP-8F4K-2M9Q&cid=c1&key=short',
+      );
+      expect(bad, isNotNull);
+      expect(bad!.inviteCode, 'SP-8F4K-2M9Q');
+      expect(bad.hasOfflineKeyBundle, isFalse);
+      expect(bad.decodeCircleKeyBytes(), isNull);
     });
   });
 }

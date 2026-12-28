@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../../core/crypto/circle_key_exchange.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/sp_components.dart';
@@ -221,6 +222,37 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  Future<String> _buildQrDataForCircle(
+    SafetyCircleDetail circle,
+    String? userId,
+    String? userName,
+  ) async {
+    final code = circle.inviteCode!;
+    if (userId != null && circle.keyStatus == CircleKeyStatus.synced) {
+      try {
+        final key = await ref.read(circleKeyExchangeProvider).loadCircleKey(
+              userId: userId,
+              circleId: circle.id,
+              keyVersion: circle.keyVersion,
+            );
+        if (key != null) {
+          final bytes = await key.extractBytes();
+          if (bytes.length == 32) {
+            return InviteQrCodec.encodeOfflinePairingUri(
+              inviteCode: code,
+              circleId: circle.id,
+              circleName: circle.name,
+              keyVersion: circle.keyVersion,
+              circleKeyBytes: bytes,
+              ownerName: userName,
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    return InviteQrCodec.encodeInviteUri(code);
   }
 
   @override
@@ -482,7 +514,7 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Any active member can share this QR or code. One scan connects both sides — once approved, everyone in ${circle.name} shares encrypted live locations automatically.',
+                            'Scan this QR face-to-face to connect — works both online and completely offline. When offline, Cellular Locate works immediately and syncs automatically once internet returns.',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                           const SizedBox(height: 16),
@@ -497,19 +529,27 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
                                   width: 1.5,
                                 ),
                               ),
-                              child: QrImageView(
-                                data: InviteQrCodec.encodeInviteUri(
-                                  circle.inviteCode!,
+                              child: FutureBuilder<String>(
+                                future: _buildQrDataForCircle(
+                                  circle,
+                                  currentUserId,
+                                  ref.read(authControllerProvider).user?.fullName,
                                 ),
-                                version: QrVersions.auto,
-                                size: 176,
-                                eyeStyle: const QrEyeStyle(
-                                  eyeShape: QrEyeShape.square,
-                                  color: AppColors.navyDeep,
-                                ),
-                                dataModuleStyle: const QrDataModuleStyle(
-                                  dataModuleShape: QrDataModuleShape.square,
-                                  color: AppColors.navyDeep,
+                                builder: (context, snap) => QrImageView(
+                                  data: snap.data ??
+                                      InviteQrCodec.encodeInviteUri(
+                                        circle.inviteCode!,
+                                      ),
+                                  version: QrVersions.auto,
+                                  size: 192,
+                                  eyeStyle: const QrEyeStyle(
+                                    eyeShape: QrEyeShape.square,
+                                    color: AppColors.navyDeep,
+                                  ),
+                                  dataModuleStyle: const QrDataModuleStyle(
+                                    dataModuleShape: QrDataModuleShape.square,
+                                    color: AppColors.navyDeep,
+                                  ),
                                 ),
                               ),
                             ),

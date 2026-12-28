@@ -190,7 +190,7 @@ class ApiClient {
         error.type == DioExceptionType.connectionError) {
       return ApiException(
         message:
-            'Could not reach server at ${_baseUrlReader()}. Check that FastAPI is running on 0.0.0.0:8000 and both devices share the same Wi-Fi.',
+            'You appear to be offline — check your connection and try again.',
         statusCode: statusCode,
         isNetworkError: true,
       );
