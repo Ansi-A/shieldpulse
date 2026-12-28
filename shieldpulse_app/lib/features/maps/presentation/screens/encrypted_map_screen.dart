@@ -449,14 +449,14 @@ class _EncryptedMapScreenState extends ConsumerState<EncryptedMapScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Private Map (Only You)',
+                          'Your Private Map',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 2),
                         Text(
                           mapState.myRealFix != null
-                              ? 'Your real GPS is shown locally only (±${mapState.myRealFix!.accuracyMeters.round()}m). Add a circle to share encrypted.'
-                              : 'Location stays on your device. Tap Locate to view yourself or add a circle to share.',
+                              ? 'Only you can see this map (±${mapState.myRealFix!.accuracyMeters.round()}m). Connect a circle whenever you are ready to share.'
+                              : 'Only you can see this map. Tap Locate to center on yourself, or connect a circle when ready.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],

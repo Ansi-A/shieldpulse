@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../network/realtime_sync_service.dart';
 import '../theme/app_colors.dart';
-import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/circles/domain/circle_models.dart';
 import '../../features/circles/presentation/circles_controller.dart';
 import 'sp_components.dart';
@@ -320,7 +319,6 @@ class _ShieldPulseAboutContent extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final syncStatus = ref.watch(realtimeSyncControllerProvider);
-    final user = ref.watch(authControllerProvider).user;
     final circles = ref.watch(circlesListControllerProvider).valueOrNull ?? const [];
     final syncedCount = circles
         .where((c) => c.isActive && c.keyStatus == CircleKeyStatus.synced)
@@ -329,7 +327,7 @@ class _ShieldPulseAboutContent extends ConsumerWidget {
 
     final (pillLabel, pillTone, pillIcon) = switch (syncStatus) {
       RealtimeSyncStatus.connected => (
-          'AES-256-GCM • Blind Relay Connected',
+          'Private • Connected',
           SpTone.safe,
           Icons.verified_user_outlined,
         ),
@@ -398,7 +396,7 @@ class _ShieldPulseAboutContent extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'End-to-end encrypted blind relay',
+                        'Private & encrypted on your device',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
@@ -406,26 +404,9 @@ class _ShieldPulseAboutContent extends ConsumerWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Live GPS, Safe Zones, and 15s SOS audio clues are encrypted on-device before leaving your phone. $syncedCount circle key${syncedCount == 1 ? '' : 's'} synced locally.',
+                  'Your live location, Safe Zones, and emergency audio are sealed with AES-256-GCM before leaving your phone — not even our servers can read them. $syncedCount private circle${syncedCount == 1 ? '' : 's'} synced.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                if (user != null) ...[
-                  const SizedBox(height: 10),
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final fp = ref
-                              .watch(deviceIdentityFingerprintProvider)
-                              .valueOrNull ??
-                          'Generating...';
-                      return Text(
-                        'X25519 ID: $fp',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontFamily: 'monospace',
-                            ),
-                      );
-                    },
-                  ),
-                ],
               ],
             ),
           ),

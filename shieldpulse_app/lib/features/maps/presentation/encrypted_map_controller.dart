@@ -372,18 +372,18 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       refreshZonesAndAlerts(),
     ]);
 
-    // Auto-resume continuous live sharing if user previously enabled it and
-    // GPS permission is still granted (prevents location turning off on restart).
+    // Automatically start live sharing whenever the user is in a synced circle
+    // AND has granted OS location permission — unless they explicitly paused it.
     if (user != null &&
         state.availability == LocationAvailability.ready &&
         !state.isSharingLive) {
-      bool shouldResume = false;
+      bool? savedPref;
       try {
-        shouldResume = await ref
+        savedPref = await ref
             .read(secureStorageProvider)
-            .readLiveSharingEnabled(user.id);
+            .readLiveSharingPreference(user.id);
       } catch (_) {}
-      if (shouldResume) {
+      if (savedPref != false) {
         unawaited(startLiveSharing(persistPreference: false));
         return;
       }

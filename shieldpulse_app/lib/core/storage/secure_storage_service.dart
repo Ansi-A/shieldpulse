@@ -158,6 +158,13 @@ class SecureStorageService {
       _storage.delete(key: '$_activeTripPrefix$userId');
 
   /// Persisted user intent for continuous live GPS sharing across restarts.
+  /// Returns `null` when the user has never explicitly paused or toggled it.
+  Future<bool?> readLiveSharingPreference(String userId) async {
+    final raw = await _storage.read(key: '$_liveSharingPrefix$userId');
+    if (raw == null) return null;
+    return raw == 'true';
+  }
+
   Future<bool> readLiveSharingEnabled(String userId) async {
     final raw = await _storage.read(key: '$_liveSharingPrefix$userId');
     return raw == 'true';

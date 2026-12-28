@@ -168,13 +168,13 @@ void main() {
     expect(find.text('1 circle'), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.text('Safe Zones & Trips'),
+      find.text('Share a Pulse Moment'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Safe Zones & Trips'), findsOneWidget);
-    expect(find.text('Pulse Moment'), findsOneWidget);
-    expect(find.text('Safety Center'), findsOneWidget);
+    expect(find.text('Share a Pulse Moment'), findsOneWidget);
+    expect(find.text('Safe Zones & Trips'), findsNothing);
+    expect(find.text('Safety Center'), findsNothing);
   });
 
   testWidgets('CirclesScreen renders zero-knowledge circles and E2EE status',
@@ -219,11 +219,12 @@ void main() {
 
     expect(find.text('Family Safety'), findsOneWidget);
     expect(find.text('E2EE Key Synced'), findsOneWidget);
-    expect(find.text('Device Key: 99AA-BBCC-DDEE-1122'), findsOneWidget);
+    expect(find.text('Your Trusted Circle'), findsOneWidget);
+    expect(find.textContaining('Private & encrypted'), findsOneWidget);
     expect(find.text('Live'), findsOneWidget);
     expect(find.text('Create Circle'), findsOneWidget);
     expect(find.text('Scan QR'), findsOneWidget);
-    expect(find.text('Enter Invite Code Manually'), findsOneWidget);
+    expect(find.text('Have an invite code? Enter manually'), findsOneWidget);
 
     // Verify Create Circle dialog opens and cancels cleanly without controller disposal errors.
     await tester.tap(find.text('Create Circle'));
@@ -437,7 +438,7 @@ void main() {
     expect(find.text('Create account'), findsOneWidget);
     expect(find.text('Sign in'), findsOneWidget);
     expect(
-      find.textContaining('AES-256-GCM keys never leave your phone'),
+      find.textContaining('Private by design'),
       findsOneWidget,
     );
   });
@@ -618,7 +619,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(FlutterMap), findsOneWidget);
-    expect(find.text('Private Map (Only You)'), findsOneWidget);
+    expect(find.text('Your Private Map'), findsOneWidget);
     expect(find.text('Local Private Map'), findsOneWidget);
   });
 }

@@ -62,8 +62,6 @@ class CirclesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final circlesAsync = ref.watch(circlesListControllerProvider);
-    final identityFingerprintAsync =
-        ref.watch(deviceIdentityFingerprintProvider);
     final syncStatus = ref.watch(realtimeSyncControllerProvider);
 
     return Scaffold(
@@ -118,28 +116,13 @@ class CirclesScreen extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Connect Trusted People',
+                              'Your Trusted Circle',
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             const SizedBox(height: 2),
-                            identityFingerprintAsync.when(
-                              data: (fp) => Text(
-                                fp != null
-                                    ? 'Device Key: $fp'
-                                    : 'Initializing X25519 keypair...',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(fontFamily: 'monospace'),
-                              ),
-                              loading: () => Text(
-                                'Preparing device identity key...',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                              error: (_, __) => Text(
-                                'Device key unavailable',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
+                            Text(
+                              'Private & encrypted • Nothing is shared until you approve.',
+                              style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
                         ),
@@ -192,16 +175,11 @@ class CirclesScreen extends ConsumerWidget {
                       );
                     },
                   ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
+                  const SizedBox(height: 6),
+                  Center(
+                    child: TextButton(
                       onPressed: () => _showJoinCircleDialog(context),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 44),
-                      ),
-                      icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                      label: const Text('Enter Invite Code Manually'),
+                      child: const Text('Have an invite code? Enter manually'),
                     ),
                   ),
                 ],
@@ -272,12 +250,12 @@ class CirclesScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 14),
                         Text(
-                          'No Safety Circles Yet',
+                          'Your circle starts here',
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Create a private circle for family or close friends, or enter an invite code to request membership.',
+                          'Connect family or close friends in seconds with a single QR scan. Private by default — only the people you approve can ever see you.',
                           style: Theme.of(context).textTheme.bodyMedium,
                           textAlign: TextAlign.center,
                         ),

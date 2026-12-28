@@ -828,12 +828,11 @@ void main() {
             expect(find.text('Connected members'), findsOneWidget);
 
             await tester.scrollUntilVisible(
-              find.text('Safe Zones & Trips'),
+              find.text('Share a Pulse Moment'),
               120,
               scrollable: mainScrollable,
             );
-            expect(find.text('Safe Zones & Trips'), findsOneWidget);
-            expect(find.text('Pulse Moment'), findsOneWidget);
+            expect(find.text('Share a Pulse Moment'), findsOneWidget);
           },
         );
       }

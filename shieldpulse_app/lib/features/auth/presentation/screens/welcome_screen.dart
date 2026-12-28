@@ -50,7 +50,7 @@ class WelcomeScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 22),
                     Text(
-                      'Private live safety,\nwithout surveillance.',
+                      'The people who matter,\nalways within reach.',
                       textAlign: TextAlign.center,
                       style: textTheme.headlineMedium?.copyWith(
                         letterSpacing: -0.6,
@@ -59,7 +59,7 @@ class WelcomeScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'One QR scan connects your trusted circle. Encrypted on your device, resilient even when the internet drops.',
+                      'Calm, private safety built on trust — never surveillance. One scan connects your circle, and protection holds even when the internet drops.',
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
@@ -74,19 +74,21 @@ class WelcomeScreen extends ConsumerWidget {
                       child: Column(
                         children: [
                           _PrivacyPoint(
-                            icon: Icons.key_outlined,
-                            text: 'AES-256-GCM keys never leave your phone.',
+                            icon: Icons.lock_outline_rounded,
+                            text:
+                                'Private by design — only the people you choose can see you.',
                           ),
                           SizedBox(height: 10),
                           _PrivacyPoint(
                             icon: Icons.qr_code_2_rounded,
-                            text: 'One QR scan starts instant two-way sharing.',
+                            text:
+                                'One QR scan connects your circle in seconds.',
                           ),
                           SizedBox(height: 10),
                           _PrivacyPoint(
-                            icon: Icons.satellite_alt_rounded,
+                            icon: Icons.cell_tower_rounded,
                             text:
-                                'Works offline with Dual-SIM SMS & pocket hardware SOS.',
+                                'Stays with you offline via Cellular Backup & pocket SOS.',
                           ),
                         ],
                       ),

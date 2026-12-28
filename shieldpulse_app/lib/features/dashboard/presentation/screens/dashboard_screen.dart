@@ -1026,11 +1026,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                   },
                             child: SpStatusPill(
                               label: mapState.isSharingLive
-                                  ? 'Live GPS On'
-                                  : 'GPS Off',
+                                  ? 'Live'
+                                  : 'Private',
                               icon: mapState.isSharingLive
                                   ? Icons.location_on_outlined
-                                  : Icons.location_off_outlined,
+                                  : Icons.lock_outline_rounded,
                               tone: mapState.isSharingLive
                                   ? SpTone.safe
                                   : SpTone.offline,
@@ -1469,6 +1469,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       style: Theme.of(context).textTheme.labelLarge,
                     ),
                     const SizedBox(height: 8),
+                    // Warm 1-tap Pulse Moment chip (duplicate nav shortcuts removed)
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -1479,32 +1480,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(999),
                           ),
-                          avatar: const Icon(Icons.layers_outlined, size: 16),
-                          label: const Text('Safe Zones & Trips'),
-                          onPressed: () => context.go('/maps'),
-                        ),
-                        ActionChip(
-                          backgroundColor: scheme.surfaceContainerLow,
-                          side: BorderSide(color: sheetBorder),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
                           avatar: const Icon(
                             Icons.chat_bubble_outline_rounded,
                             size: 16,
                           ),
-                          label: const Text('Pulse Moment'),
+                          label: const Text('Share a Pulse Moment'),
                           onPressed: () => showPulseMomentSheet(context),
-                        ),
-                        ActionChip(
-                          backgroundColor: scheme.surfaceContainerLow,
-                          side: BorderSide(color: sheetBorder),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          avatar: const Icon(Icons.shield_outlined, size: 16),
-                          label: const Text('Safety Center'),
-                          onPressed: () => context.push('/safety'),
                         ),
                       ],
                     ),
