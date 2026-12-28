@@ -133,6 +133,18 @@ class DeviceHardwareService {
     }
   }
 
+  /// Toggles Android `FLAG_SECURE` (screenshot & recent-apps thumbnail block).
+  Future<void> setScreenPrivacyEnabled(bool enabled) async {
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'setScreenPrivacyEnabled',
+        {'enabled': enabled},
+      );
+    } catch (_) {
+      // Ignore outside Android runtime.
+    }
+  }
+
   Future<bool> isAccessibilityTriggerEnabled() async {
     try {
       final res = await _methodChannel

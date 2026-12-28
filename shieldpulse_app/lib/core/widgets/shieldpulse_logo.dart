@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../crypto/circle_key_exchange.dart';
 import '../network/realtime_sync_service.dart';
 import '../theme/app_colors.dart';
 import '../../features/auth/presentation/auth_controller.dart';
@@ -412,12 +411,12 @@ class _ShieldPulseAboutContent extends ConsumerWidget {
                 ),
                 if (user != null) ...[
                   const SizedBox(height: 10),
-                  FutureBuilder<DeviceIdentityKeyPair>(
-                    future: ref
-                        .read(circleKeyExchangeProvider)
-                        .ensureIdentityKeyPair(user.id),
-                    builder: (context, snap) {
-                      final fp = snap.data?.fingerprint ?? 'Generating...';
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final fp = ref
+                              .watch(deviceIdentityFingerprintProvider)
+                              .valueOrNull ??
+                          'Generating...';
                       return Text(
                         'X25519 ID: $fp',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(

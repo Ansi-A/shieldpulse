@@ -51,9 +51,55 @@ class CircleKeyExchangeService {
   final X25519 _x25519;
   final AesGcm _aesGcm;
   final Sha256 _sha256;
+  final Map<String, DeviceIdentityKeyPair> _identityCache =
+      <String, DeviceIdentityKeyPair>{};
+  final Map<String, Future<DeviceIdentityKeyPair>> _inFlightIdentity =
+      <String, Future<DeviceIdentityKeyPair>>{};
+
+  /// Evicts cached in-memory identity keypair(s) on logout or account switch.
+  void clearCachedIdentity([String? userId]) {
+    if (userId != null) {
+      _identityCache.remove(userId);
+      _inFlightIdentity.remove(userId);
+    } else {
+      _identityCache.clear();
+      _inFlightIdentity.clear();
+    }
+  }
 
   /// Loads or lazily generates the local X25519 identity keypair for [userId].
-  Future<DeviceIdentityKeyPair> ensureIdentityKeyPair(String userId) async {
+  ///
+  /// Caches the resolved identity per [userId] in memory and deduplicates
+  /// concurrent lookups. Failed lookups are never cached so callers can retry.
+  Future<DeviceIdentityKeyPair> ensureIdentityKeyPair(String userId) {
+    final cached = _identityCache[userId];
+    if (cached != null) {
+      return Future<DeviceIdentityKeyPair>.value(cached);
+    }
+    final inFlight = _inFlightIdentity[userId];
+    if (inFlight != null) {
+      return inFlight;
+    }
+
+    final future = _loadOrGenerateIdentityKeyPair(userId);
+    _inFlightIdentity[userId] = future;
+    return future.then((identity) {
+      if (identical(_inFlightIdentity[userId], future)) {
+        _inFlightIdentity.remove(userId);
+        _identityCache[userId] = identity;
+      }
+      return identity;
+    }, onError: (Object error, StackTrace stackTrace) {
+      if (identical(_inFlightIdentity[userId], future)) {
+        _inFlightIdentity.remove(userId);
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+  }
+
+  Future<DeviceIdentityKeyPair> _loadOrGenerateIdentityKeyPair(
+    String userId,
+  ) async {
     final storedSeed = await _secureStorage.readIdentityPrivateKey(userId);
     SimpleKeyPair keyPair;
     if (storedSeed != null && storedSeed.isNotEmpty) {

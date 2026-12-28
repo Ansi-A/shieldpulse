@@ -1,3 +1,6 @@
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -105,10 +108,52 @@ class OnDeviceMlBundle {
       batteryOptimizerModel != null &&
       integrityVerified;
 
+  static OnDeviceMlBundle? _cachedDefaultBundle;
+  static Future<OnDeviceMlBundle>? _inFlightDefaultLoad;
+
+  @visibleForTesting
+  static void clearCacheForTesting() {
+    _cachedDefaultBundle = null;
+    _inFlightDefaultLoad = null;
+  }
+
   static Future<OnDeviceMlBundle> loadFromAssets({
     AssetBundle? bundle,
+    bool bypassCache = false,
   }) async {
-    final assetBundle = bundle ?? rootBundle;
+    final useDefaultCache = bundle == null && !bypassCache;
+    if (useDefaultCache) {
+      final cached = _cachedDefaultBundle;
+      if (cached != null && cached.isReady) {
+        return cached;
+      }
+      final inFlight = _inFlightDefaultLoad;
+      if (inFlight != null) {
+        return inFlight;
+      }
+    }
+
+    final future = _loadFromAssetsInternal(bundle ?? rootBundle);
+    if (useDefaultCache) {
+      _inFlightDefaultLoad = future;
+      try {
+        final result = await future;
+        if (result.isReady) {
+          _cachedDefaultBundle = result;
+        }
+        return result;
+      } finally {
+        if (identical(_inFlightDefaultLoad, future)) {
+          _inFlightDefaultLoad = null;
+        }
+      }
+    }
+    return future;
+  }
+
+  static Future<OnDeviceMlBundle> _loadFromAssetsInternal(
+    AssetBundle assetBundle,
+  ) async {
     try {
       final rawResults = await Future.wait([
         assetBundle.loadString(ShieldPulseMlArtifacts.gpsQualityAssetPath),
@@ -118,64 +163,19 @@ class OnDeviceMlBundle {
           ShieldPulseMlArtifacts.batteryOptimizerAssetPath,
         ),
       ]);
-      final gpsRaw = rawResults[0];
-      final geoRaw = rawResults[1];
-      final impactRaw = rawResults[2];
-      final batteryRaw = rawResults[3];
+      final payload = _MlRawPayload(
+        gpsRaw: rawResults[0],
+        geoRaw: rawResults[1],
+        impactRaw: rawResults[2],
+        batteryRaw: rawResults[3],
+      );
 
-      final hashChecks = await Future.wait([
-        LgbmTreeModel.verifySha256(
-          gpsRaw,
-          ShieldPulseMlArtifacts.gpsQualitySha256,
-        ),
-        LgbmTreeModel.verifySha256(
-          geoRaw,
-          ShieldPulseMlArtifacts.geofenceFilterSha256,
-        ),
-        LgbmTreeModel.verifySha256(
-          impactRaw,
-          ShieldPulseMlArtifacts.impactDetectorSha256,
-        ),
-        LgbmTreeModel.verifySha256(
-          batteryRaw,
-          ShieldPulseMlArtifacts.batteryOptimizerSha256,
-        ),
-      ]);
-      if (!hashChecks[0] ||
-          !hashChecks[1] ||
-          !hashChecks[2] ||
-          !hashChecks[3]) {
-        return const OnDeviceMlBundle(
-          integrityVerified: false,
-          errorMessage:
-              'On-device model integrity check failed; using deterministic rules.',
-        );
+      // Offload all SHA-256 hashing + 2.5 MB JSON decoding + 7,934-node tree
+      // construction to a background Dart isolate so the UI thread stays free.
+      if (kIsWeb) {
+        return await _verifyAndParseBundle(payload);
       }
-
-      final gpsModel = LgbmTreeModel.fromJsonString(
-        gpsRaw,
-        expectedFeatureNames: ShieldPulseMlArtifacts.gpsQualityFeatures,
-      );
-      final geoModel = LgbmTreeModel.fromJsonString(
-        geoRaw,
-        expectedFeatureNames: ShieldPulseMlArtifacts.geofenceFilterFeatures,
-      );
-      final impactModel = LgbmTreeModel.fromJsonString(
-        impactRaw,
-        expectedFeatureNames: ShieldPulseMlArtifacts.impactDetectorFeatures,
-      );
-      final batteryModel = LgbmTreeModel.fromJsonString(
-        batteryRaw,
-        expectedFeatureNames: ShieldPulseMlArtifacts.batteryOptimizerFeatures,
-      );
-
-      return OnDeviceMlBundle(
-        gpsQualityModel: gpsModel,
-        geofenceFilterModel: geoModel,
-        impactDetectorModel: impactModel,
-        batteryOptimizerModel: batteryModel,
-        integrityVerified: true,
-      );
+      return await Isolate.run(() => _verifyAndParseBundle(payload));
     } catch (_) {
       return const OnDeviceMlBundle(
         integrityVerified: false,
@@ -183,6 +183,84 @@ class OnDeviceMlBundle {
             'On-device ML models unavailable; using deterministic rules.',
       );
     }
+  }
+}
+
+class _MlRawPayload {
+  const _MlRawPayload({
+    required this.gpsRaw,
+    required this.geoRaw,
+    required this.impactRaw,
+    required this.batteryRaw,
+  });
+
+  final String gpsRaw;
+  final String geoRaw;
+  final String impactRaw;
+  final String batteryRaw;
+}
+
+Future<OnDeviceMlBundle> _verifyAndParseBundle(_MlRawPayload payload) async {
+  try {
+    final hashChecks = await Future.wait([
+      LgbmTreeModel.verifySha256(
+        payload.gpsRaw,
+        ShieldPulseMlArtifacts.gpsQualitySha256,
+      ),
+      LgbmTreeModel.verifySha256(
+        payload.geoRaw,
+        ShieldPulseMlArtifacts.geofenceFilterSha256,
+      ),
+      LgbmTreeModel.verifySha256(
+        payload.impactRaw,
+        ShieldPulseMlArtifacts.impactDetectorSha256,
+      ),
+      LgbmTreeModel.verifySha256(
+        payload.batteryRaw,
+        ShieldPulseMlArtifacts.batteryOptimizerSha256,
+      ),
+    ]);
+    if (!hashChecks[0] ||
+        !hashChecks[1] ||
+        !hashChecks[2] ||
+        !hashChecks[3]) {
+      return const OnDeviceMlBundle(
+        integrityVerified: false,
+        errorMessage:
+            'On-device model integrity check failed; using deterministic rules.',
+      );
+    }
+
+    final gpsModel = LgbmTreeModel.fromJsonString(
+      payload.gpsRaw,
+      expectedFeatureNames: ShieldPulseMlArtifacts.gpsQualityFeatures,
+    );
+    final geoModel = LgbmTreeModel.fromJsonString(
+      payload.geoRaw,
+      expectedFeatureNames: ShieldPulseMlArtifacts.geofenceFilterFeatures,
+    );
+    final impactModel = LgbmTreeModel.fromJsonString(
+      payload.impactRaw,
+      expectedFeatureNames: ShieldPulseMlArtifacts.impactDetectorFeatures,
+    );
+    final batteryModel = LgbmTreeModel.fromJsonString(
+      payload.batteryRaw,
+      expectedFeatureNames: ShieldPulseMlArtifacts.batteryOptimizerFeatures,
+    );
+
+    return OnDeviceMlBundle(
+      gpsQualityModel: gpsModel,
+      geofenceFilterModel: geoModel,
+      impactDetectorModel: impactModel,
+      batteryOptimizerModel: batteryModel,
+      integrityVerified: true,
+    );
+  } catch (_) {
+    return const OnDeviceMlBundle(
+      integrityVerified: false,
+      errorMessage:
+          'On-device ML models unavailable; using deterministic rules.',
+    );
   }
 }
 

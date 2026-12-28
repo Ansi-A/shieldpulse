@@ -375,11 +375,21 @@ void main() {
 
     // Strict zero duplicate logos check
     expect(find.byType(ShieldPulseLogo), findsOneWidget);
-    // Per-person Refresh GPS appears on both your own card and Bilal Khan's card; Offline SMS on peer card
+    // Clean affordance-driven member cards (no stacked inline buttons; tap opens action sheet)
     expect(find.text('Bilal Khan'), findsOneWidget);
     expect(find.text('84%'), findsOneWidget);
-    expect(find.text('Refresh GPS'), findsNWidgets(2));
-    expect(find.text('Offline SMS'), findsOneWidget);
+    expect(find.text('Refresh GPS'), findsNothing);
+    expect(find.text('Offline SMS'), findsNothing);
+
+    // Tap Bilal Khan -> Member Action Sheet displays Refresh Location & Locate via Cellular
+    await tester.tap(find.text('Bilal Khan'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Refresh Location'), findsOneWidget);
+    expect(find.text('Locate via Cellular'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Locate via Cellular'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     // Server X-Ray eye button is removed
     expect(find.byIcon(Icons.visibility_outlined), findsNothing);
     // Map expand/collapse & recenter controls present
@@ -722,8 +732,8 @@ void main() {
 
     await tester.tap(find.text('Ping Member'));
     await tester.pumpAndSettle();
-    expect(find.text("Retrieve Bilal's Location"), findsOneWidget);
-    await tester.tap(find.text('Send SMS Ping'));
+    expect(find.text('Locate Bilal via Cellular'), findsOneWidget);
+    await tester.tap(find.text('Locate via Cellular'));
     await tester.pumpAndSettle();
 
     expect(fakeHw.lastPingPhone, '+923001234567');

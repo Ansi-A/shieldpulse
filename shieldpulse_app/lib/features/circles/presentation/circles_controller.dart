@@ -31,11 +31,11 @@ final pendingJoinRequestBannerProvider =
 
 /// Exposes the authenticated user's local X25519 identity key fingerprint.
 final deviceIdentityFingerprintProvider = FutureProvider<String?>((ref) async {
-  final user = ref.watch(authControllerProvider).user;
-  if (user == null) return null;
+  final userId = ref.watch(authControllerProvider.select((s) => s.user?.id));
+  if (userId == null) return null;
   final identity = await ref
       .read(circleKeyExchangeProvider)
-      .ensureIdentityKeyPair(user.id);
+      .ensureIdentityKeyPair(userId);
   return identity.fingerprint;
 });
 

@@ -13,7 +13,6 @@ import '../../../../core/network/offline_sync_queue.dart';
 import '../../../../core/network/realtime_sync_service.dart';
 import '../../../../core/notifications/local_notification_service.dart';
 import '../../../../core/preferences/app_preferences.dart';
-import '../../../../core/storage/secure_storage_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/sp_components.dart';
 import '../../../auth/presentation/auth_controller.dart';
@@ -28,7 +27,6 @@ import '../../../safety/presentation/stealth_mode_controller.dart';
 import '../../../safety/presentation/widgets/impact_check_modal.dart';
 import '../../../safety/presentation/widgets/stealth_disguise_overlay.dart';
 import '../../../you/presentation/screens/ai_sensor_lab_screen.dart';
-import '../../../you/presentation/widgets/permissions_readiness_card.dart';
 
 /// Monochrome 5-destination navigation shell (Spec §4):
 /// 1. Home  2. Map  3. Circles  4. Activity  5. You
@@ -75,7 +73,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       if (!mounted) return;
       _attachImpactSensorListener();
       await _drainPendingBackgroundSosOutbox();
-      await _promptStartupPermissionsIfNeeded();
     });
   }
 
@@ -159,29 +156,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       }
     } finally {
       _isImpactModalOpen = false;
-    }
-  }
-
-  Future<void> _promptStartupPermissionsIfNeeded() async {
-    if (!mounted || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      return;
-    }
-    final user = ref.read(authControllerProvider).user;
-    if (user == null) return;
-    try {
-      final storage = ref.read(secureStorageProvider);
-      final alreadyPrompted = await storage.readPermissionsPromptSeen(user.id);
-      if (alreadyPrompted || !mounted) return;
-      final perms = await ref
-          .read(deviceHardwareServiceProvider)
-          .checkRuntimePermissions();
-      if ((!perms.accessibility || !perms.microphone) && mounted) {
-        await storage.writePermissionsPromptSeen(user.id);
-        if (!mounted) return;
-        await showAccessibilitySetupSheet(context, ref);
-      }
-    } catch (_) {
-      // Ignore in headless tests without platform channels.
     }
   }
 
@@ -309,8 +283,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(realtimeSyncControllerProvider);
-    ref.watch(deadmanHeartbeatProvider);
+    // Keep background sync & dead-man heartbeat providers active without
+    // triggering full-shell widget rebuilds on every status/heartbeat tick.
+    ref.listen(realtimeSyncControllerProvider, (_, __) {});
+    ref.listen(deadmanHeartbeatProvider, (_, __) {});
     ref.listen<bool>(
       appPreferencesProvider.select((p) => p.impactDetectionEnabled),
       (_, enabled) {
@@ -328,13 +304,17 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     );
     final scheme = Theme.of(context).colorScheme;
     final statusColors = context.statusColors;
-    final circles = ref.watch(circlesListControllerProvider).valueOrNull ?? const [];
     final pendingBanner = ref.watch(pendingJoinRequestBannerProvider);
-    final pendingApprovals = circles
-        .where((c) => c.isOwner)
-        .fold<int>(0, (sum, c) => sum + c.pendingMemberCount);
-    final activeSosCount =
-        ref.watch(safetyControllerProvider).activeSosAlerts.length;
+    final pendingApprovals = ref.watch(
+      circlesListControllerProvider.select(
+        (async) => (async.valueOrNull ?? const [])
+            .where((c) => c.isOwner)
+            .fold<int>(0, (sum, c) => sum + c.pendingMemberCount),
+      ),
+    );
+    final activeSosCount = ref.watch(
+      safetyControllerProvider.select((s) => s.activeSosAlerts.length),
+    );
 
     return PopScope(
       canPop: false,

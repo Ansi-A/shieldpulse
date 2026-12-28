@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/crypto/circle_key_exchange.dart';
 import '../../../core/hardware/device_hardware_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/offline_sync_queue.dart';
@@ -154,6 +155,7 @@ class AuthController extends Notifier<AuthState> {
       return true;
     } on ApiException catch (error) {
       if (error.isUnauthorized) {
+        ref.read(circleKeyExchangeProvider).clearCachedIdentity();
         await ref.read(authRepositoryProvider).clearSession();
         state = AuthState.unauthenticated(errorMessage: error.message);
         return false;
@@ -179,6 +181,7 @@ class AuthController extends Notifier<AuthState> {
       state = AuthState.authenticated(freshUser);
     } on ApiException catch (error) {
       if (error.isUnauthorized) {
+        ref.read(circleKeyExchangeProvider).clearCachedIdentity();
         await ref.read(authRepositoryProvider).clearSession();
         state = AuthState.unauthenticated(errorMessage: error.message);
       }
@@ -203,6 +206,7 @@ class AuthController extends Notifier<AuthState> {
     } catch (_) {
       // Non-fatal if offline or token already expired.
     }
+    ref.read(circleKeyExchangeProvider).clearCachedIdentity();
     await ref.read(deviceHardwareServiceProvider).clearNativeCovertState();
     await ref.read(authRepositoryProvider).clearSession(
           clearPendingSync: discardPendingOfflineActions,

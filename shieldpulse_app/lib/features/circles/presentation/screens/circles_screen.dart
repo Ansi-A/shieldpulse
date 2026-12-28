@@ -88,6 +88,7 @@ class CirclesScreen extends ConsumerWidget {
         onRefresh: () =>
             ref.read(circlesListControllerProvider.notifier).refresh(),
         child: ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(480),
           padding: const EdgeInsets.all(20),
           children: [
             // Light-first Google monochrome identity card + Create / Join actions

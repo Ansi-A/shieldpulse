@@ -175,11 +175,11 @@ class LocalNotificationService {
         isEmergency ? _emergencyChannelName : _safetyChannelName,
         channelDescription: isEmergency
             ? 'High-priority emergency SOS alerts from Trusted Safety Circles'
-            : 'End-to-end encrypted safe zone departure, arrival, and travel alerts',
-        importance: isEmergency ? Importance.max : Importance.high,
-        priority: isEmergency ? Priority.max : Priority.high,
-        enableVibration: true,
-        playSound: true,
+            : 'Calm background updates for safe zones, check-ins, and trips',
+        importance: isEmergency ? Importance.max : Importance.defaultImportance,
+        priority: isEmergency ? Priority.max : Priority.defaultPriority,
+        enableVibration: isEmergency,
+        playSound: isEmergency,
         visibility: NotificationVisibility.private,
         category: isEmergency
             ? AndroidNotificationCategory.alarm

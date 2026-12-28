@@ -109,9 +109,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // QP-ADV-020: Prevent OS app-switcher screenshots & screen capture from
-        // leaking live maps, invite codes, or emergency notes.
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // Screen privacy (FLAG_SECURE) is user-configurable from Advanced Settings
+        // (off by default so normal screenshots work unless the user enables it).
         // QP-ADV-027: Scrub any leftover temporary plaintext audio files on startup.
         try {
             cacheDir?.listFiles { f ->
@@ -149,6 +148,21 @@ class MainActivity : FlutterActivity() {
                     "setExcludeFromRecents" -> {
                         val exclude = call.argument<Boolean>("exclude") ?: false
                         setExcludeRecents(exclude)
+                        result.success(true)
+                    }
+                    "setScreenPrivacyEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        runOnUiThread {
+                            if (enabled) {
+                                window.addFlags(
+                                    android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                                )
+                            } else {
+                                window.clearFlags(
+                                    android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                                )
+                            }
+                        }
                         result.success(true)
                     }
                     "isAccessibilityTriggerEnabled" -> {

@@ -79,7 +79,7 @@ class _EncryptedMapScreenState extends ConsumerState<EncryptedMapScreen>
     final freshness = loc.freshnessAt(nowUtc);
     final isSmsPin = loc.isOfflineSmsPin;
     final (freshLabel, freshTone) = isSmsPin
-        ? ('Offline SMS Snapshot', SpTone.attention)
+        ? ('Cellular Locate • Arrived Offline', SpTone.attention)
         : switch (freshness) {
             LocationFreshness.live => ('Live GPS', SpTone.safe),
             LocationFreshness.stale => ('Stale location', SpTone.attention),
@@ -796,6 +796,8 @@ class _EncryptedMapScreenState extends ConsumerState<EncryptedMapScreen>
               urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               userAgentPackageName: 'com.shieldpulse.shieldpulse_app',
               tileProvider: _tileProvider,
+              keepBuffer: 3,
+              panBuffer: 1,
             ),
                                 // Saved & Draft Polygon Safe Zones
                                 PolygonLayer(

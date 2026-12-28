@@ -568,7 +568,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('My sharing'), findsOneWidget);
+    expect(find.text('Location & sharing'), findsOneWidget);
     expect(find.text('Live location sharing'), findsOneWidget);
 
     await tester.scrollUntilVisible(

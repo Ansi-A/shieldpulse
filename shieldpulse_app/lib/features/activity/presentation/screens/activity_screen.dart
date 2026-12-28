@@ -68,12 +68,12 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   ActivityFilter _filter = ActivityFilter.all;
 
   List<_ActivityEntry> _buildTimeline(
-    SafetyState safetyState,
-    EncryptedMapState mapState,
+    List<SafetyEventRecord> circleEvents,
+    List<DecryptedCircleAlert> recentAlerts,
   ) {
     final items = <_ActivityEntry>[];
 
-    for (final ev in safetyState.circleEvents) {
+    for (final ev in circleEvents) {
       final (cat, title, icon, tone) = switch (ev.eventType) {
         'sos_triggered' => (
             ActivityFilter.emergencies,
@@ -143,7 +143,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
       );
     }
 
-    for (final DecryptedCircleAlert alert in mapState.recentAlerts) {
+    for (final DecryptedCircleAlert alert in recentAlerts) {
       final (cat, icon, tone) = switch (alert.eventType) {
         'pulse_moment' => (
             ActivityFilter.pulseMoments,
@@ -409,11 +409,15 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final safetyState = ref.watch(safetyControllerProvider);
-    final mapState = ref.watch(encryptedMapControllerProvider);
+    final (circleEvents, isSafetyBusy) = ref.watch(
+      safetyControllerProvider.select((s) => (s.circleEvents, s.isBusy)),
+    );
+    final recentAlerts = ref.watch(
+      encryptedMapControllerProvider.select((s) => s.recentAlerts),
+    );
     final syncStatus = ref.watch(realtimeSyncControllerProvider);
     final pendingCount = ref.watch(pendingSyncCountProvider);
-    final entries = _buildTimeline(safetyState, mapState);
+    final entries = _buildTimeline(circleEvents, recentAlerts);
 
     return Scaffold(
       appBar: AppBar(
@@ -446,6 +450,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
           ]);
         },
         child: ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(480),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
           children: [
             if (syncStatus == RealtimeSyncStatus.disconnected) ...[
@@ -501,7 +506,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            if (safetyState.isBusy && entries.isEmpty)
+            if (isSafetyBusy && entries.isEmpty)
               const SpSkeletonList(count: 3)
             else if (entries.isEmpty)
               SpEmptyState(

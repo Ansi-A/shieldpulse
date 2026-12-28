@@ -303,9 +303,12 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       applyOfflineSmsLocationReply(cachedSmsReply);
     }
     await ref.read(localNotificationServiceProvider).initialize();
-    // Warm up local LightGBM assets in the background (non-blocking; falls
-    // back to deterministic rules if unavailable).
-    unawaited(ref.read(onDeviceMlBundleProvider.future));
+    // Warm up local LightGBM assets in a background isolate ONLY when an ML
+    // feature is enabled (lazy-loaded on demand if toggled on later).
+    final prefs = ref.read(appPreferencesProvider);
+    if (prefs.smartLocationMlEnabled || prefs.impactDetectionEnabled) {
+      unawaited(ref.read(onDeviceMlBundleProvider.future));
+    }
     await checkGpsAvailability();
     final circles = ref.read(circlesListControllerProvider).valueOrNull ?? [];
     final syncedCircles = circles

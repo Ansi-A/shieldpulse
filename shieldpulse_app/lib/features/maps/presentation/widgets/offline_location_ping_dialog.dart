@@ -127,18 +127,22 @@ class _OfflineLocationPingDialogState
     if (res.ok) {
       SpHaptics.confirm();
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
+          dismissDirection: DismissDirection.horizontal,
+          duration: const Duration(seconds: 5),
           content: Text(
-            'Offline SMS location ping sent to ${widget.memberName ?? phone}. Their phone will reply with a Google Maps GPS link.',
+            'Cellular locate sent to ${widget.memberName ?? phone}. Their location will appear on your map once their phone replies.',
           ),
         ),
       );
     } else {
       setState(() {
         _sending = false;
-        _error = res.error ?? 'Could not send offline SMS ping.';
+        _error = res.error ?? 'Could not send cellular locate request.';
       });
     }
   }
@@ -158,13 +162,13 @@ class _OfflineLocationPingDialogState
       scrollable: true,
       title: Row(
         children: [
-          const Icon(Icons.satellite_alt_rounded, size: 22),
+          const Icon(Icons.cell_tower_rounded, size: 22),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               widget.memberName != null
-                  ? 'Retrieve ${widget.memberName}\'s Location'
-                  : 'Retrieve Offline Location',
+                  ? 'Locate ${widget.memberName} via Cellular'
+                  : 'Locate via Cellular',
             ),
           ),
         ],
@@ -174,7 +178,7 @@ class _OfflineLocationPingDialogState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Sends a Circle-authenticated SMS via $simLabel (zero internet required). Their phone verifies your Circle key, locks onto GPS satellites, and replies with a Google Maps link + battery %.',
+            'Works with zero internet on both phones. Sends a secure cellular request via $simLabel — their phone locks onto GPS and replies straight to your map.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
@@ -218,8 +222,8 @@ class _OfflineLocationPingDialogState
           onPressed: _sending ? null : _sendPing,
           icon: _sending
               ? const ShieldPulseLoader(size: 16, showBackground: false)
-              : const Icon(Icons.sms_outlined, size: 18),
-          label: Text(_sending ? 'Sending...' : 'Send SMS Ping'),
+              : const Icon(Icons.cell_tower_rounded, size: 18),
+          label: Text(_sending ? 'Sending...' : 'Locate via Cellular'),
         ),
       ],
     );

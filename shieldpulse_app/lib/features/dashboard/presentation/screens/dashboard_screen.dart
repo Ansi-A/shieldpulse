@@ -58,6 +58,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       PageController(viewportFraction: 0.94);
   AnimationController? _mapMoveController;
   AnimationController? _pinGlideController;
+  final ValueNotifier<int> _pinGlideTick = ValueNotifier<int>(0);
+  bool _pinGlideScheduled = false;
   final Map<String, LatLng> _displayedPoints = <String, LatLng>{};
   final Map<String, LatLng> _glideFrom = <String, LatLng>{};
   final Map<String, LatLng> _glideTo = <String, LatLng>{};
@@ -89,6 +91,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _checkInResetTimer?.cancel();
     _mapMoveController?.dispose();
     _pinGlideController?.dispose();
+    _pinGlideTick.dispose();
     _sheetController.removeListener(_handleSheetChanged);
     _sheetController.dispose();
     _sosPageController.dispose();
@@ -216,11 +219,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     _glideFrom[key] = current;
     _glideTo[key] = target;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _startPinGlide();
-    });
+    if (!_pinGlideScheduled) {
+      _pinGlideScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _pinGlideScheduled = false;
+        if (!mounted || _glideTo.isEmpty) return;
+        _startPinGlide();
+      });
+    }
     return current;
+  }
+
+  void _pruneStaleDisplayedPoints(Set<String> activeKeys) {
+    _displayedPoints.removeWhere((k, _) => !activeKeys.contains(k));
+    _glideFrom.removeWhere((k, _) => !activeKeys.contains(k));
+    _glideTo.removeWhere((k, _) => !activeKeys.contains(k));
   }
 
   void _startPinGlide() {
@@ -234,23 +247,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     ctrl.addListener(() {
       if (!mounted) return;
       final t = curve.value;
-      setState(() {
-        for (final entry in _glideTo.entries) {
-          final from = _glideFrom[entry.key] ?? entry.value;
-          _displayedPoints[entry.key] = LatLng(
-            from.latitude + (entry.value.latitude - from.latitude) * t,
-            from.longitude + (entry.value.longitude - from.longitude) * t,
-          );
-        }
-      });
+      for (final entry in _glideTo.entries) {
+        final from = _glideFrom[entry.key] ?? entry.value;
+        _displayedPoints[entry.key] = LatLng(
+          from.latitude + (entry.value.latitude - from.latitude) * t,
+          from.longitude + (entry.value.longitude - from.longitude) * t,
+        );
+      }
+      _pinGlideTick.value++;
     });
     ctrl.addStatusListener((status) {
       if (status == AnimationStatus.completed ||
           status == AnimationStatus.dismissed) {
         if (_pinGlideController == ctrl) {
+          for (final entry in _glideTo.entries) {
+            _displayedPoints[entry.key] = entry.value;
+          }
           _pinGlideController = null;
           _glideFrom.clear();
           _glideTo.clear();
+          if (mounted) {
+            _pinGlideTick.value++;
+          }
         }
         ctrl.dispose();
       }
@@ -291,7 +309,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(authControllerProvider).user;
+    final user = ref.watch(authControllerProvider.select((s) => s.user));
     final mapState = ref.watch(encryptedMapControllerProvider);
     final safetyState = ref.watch(safetyControllerProvider);
     final syncStatus = ref.watch(realtimeSyncControllerProvider);
@@ -371,9 +389,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     return Scaffold(
       body: Stack(
         children: [
-          // 1. Edge-to-edge full-screen dark/light map
+          // 1. Edge-to-edge full-screen dark/light map (RepaintBoundary isolates
+          // tile/polygon rasterization from bottom-sheet drag & status dot animations)
           Positioned.fill(
-            child: FlutterMap(
+            child: RepaintBoundary(
+              child: FlutterMap(
               mapController: _mapController,
               options: MapOptions(
                 initialCenter: primaryPoint ?? _fallbackCenter,
@@ -387,6 +407,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   urlTemplate: _osmTileUrl,
                   userAgentPackageName: 'com.shieldpulse.shieldpulse_app',
                   tileProvider: _tileProvider,
+                  keepBuffer: 3,
+                  panBuffer: 1,
                 ),
                 // Saved Safe Zone circles & polygons
                 CircleLayer(
@@ -427,86 +449,115 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   ],
                 ),
                 // Live user + Circle member markers (tappable for full telemetry & SMS Ping)
-                MarkerLayer(
-                  markers: [
-                    if (mapState.myRealFix != null)
-                      Marker(
-                        point: _syncGlidedPoint(
-                          'self',
-                          LatLng(
-                            mapState.myRealFix!.latitude,
-                            mapState.myRealFix!.longitude,
-                          ),
+                // Scoped via ValueListenableBuilder so 380ms pin glide animations
+                // rebuild ONLY MarkerLayer instead of the entire DashboardScreen.
+                Builder(
+                  builder: (context) {
+                    final activePinKeys = <String>{
+                      if (mapState.myRealFix != null) 'self',
+                      for (final loc in mapState.memberLocations)
+                        if (!loc.isCurrentUser) loc.userId,
+                    };
+                    _pruneStaleDisplayedPoints(activePinKeys);
+                    if (mapState.myRealFix != null) {
+                      _syncGlidedPoint(
+                        'self',
+                        LatLng(
+                          mapState.myRealFix!.latitude,
+                          mapState.myRealFix!.longitude,
                         ),
-                        width: 76,
-                        height: 74,
-                        child: GestureDetector(
-                          onTap: () {
-                            SpHaptics.selection();
-                            final selfRow = memberRows.firstOrNull;
-                            if (selfRow != null) {
-                              _showMemberInfoSheet(context, selfRow);
-                            }
-                          },
-                          child: _MapAvatarPin(
-                            initials: _initialsOf(user?.fullName ?? 'You'),
-                            label: 'You',
-                            borderColor: activeSosAlerts
-                                    .any((e) => e.userId == user?.id)
-                                ? statusColors.emergency
-                                : statusColors.safe,
-                            isSelf: true,
-                            pulseHalo: mapState.isSharingLive ||
-                                activeSosAlerts
-                                    .any((e) => e.userId == user?.id),
-                          ),
-                        ),
-                      ),
-                    for (final loc in mapState.memberLocations)
-                      if (!loc.isCurrentUser)
-                        Marker(
-                          point: _syncGlidedPoint(
-                            loc.userId,
-                            LatLng(loc.latitude, loc.longitude),
-                          ),
-                          width: 76,
-                          height: 74,
-                          child: GestureDetector(
-                            onTap: () {
-                              SpHaptics.selection();
-                              final peerRow = memberRows
-                                  .where((r) => r.userId == loc.userId)
-                                  .firstOrNull;
-                              if (peerRow != null) {
-                                _showMemberInfoSheet(context, peerRow);
-                              }
-                            },
-                            child: _MapAvatarPin(
-                              initials: loc.initials,
-                              label: _firstNameOf(loc.fullName),
-                              borderColor: activeSosAlerts
-                                      .any((e) => e.userId == loc.userId)
-                                  ? statusColors.emergency
-                                  : switch (loc.freshnessAt(nowUtc)) {
-                                      LocationFreshness.live =>
-                                        statusColors.safe,
-                                      LocationFreshness.stale =>
-                                        statusColors.attention,
-                                      LocationFreshness.offline =>
-                                        statusColors.offline,
-                                    },
-                              isSelf: false,
-                              fillColor: _peerPinColor(loc.userId),
-                              pulseHalo: activeSosAlerts
-                                      .any((e) => e.userId == loc.userId) ||
-                                  loc.freshnessAt(nowUtc) ==
-                                      LocationFreshness.live,
+                      );
+                    }
+                    for (final loc in mapState.memberLocations) {
+                      if (!loc.isCurrentUser) {
+                        _syncGlidedPoint(
+                          loc.userId,
+                          LatLng(loc.latitude, loc.longitude),
+                        );
+                      }
+                    }
+                    return ValueListenableBuilder<int>(
+                      valueListenable: _pinGlideTick,
+                      builder: (context, _, __) => MarkerLayer(
+                        markers: [
+                          if (mapState.myRealFix != null)
+                            Marker(
+                              point: _displayedPoints['self'] ??
+                                  LatLng(
+                                    mapState.myRealFix!.latitude,
+                                    mapState.myRealFix!.longitude,
+                                  ),
+                              width: 76,
+                              height: 74,
+                              child: GestureDetector(
+                                onTap: () {
+                                  SpHaptics.selection();
+                                  final selfRow = memberRows.firstOrNull;
+                                  if (selfRow != null) {
+                                    _showMemberInfoSheet(context, selfRow);
+                                  }
+                                },
+                                child: _MapAvatarPin(
+                                  initials: _initialsOf(user?.fullName ?? 'You'),
+                                  label: 'You',
+                                  borderColor: activeSosAlerts
+                                          .any((e) => e.userId == user?.id)
+                                      ? statusColors.emergency
+                                      : statusColors.safe,
+                                  isSelf: true,
+                                  pulseHalo: mapState.isSharingLive ||
+                                      activeSosAlerts
+                                          .any((e) => e.userId == user?.id),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                  ],
+                          for (final loc in mapState.memberLocations)
+                            if (!loc.isCurrentUser)
+                              Marker(
+                                point: _displayedPoints[loc.userId] ??
+                                    LatLng(loc.latitude, loc.longitude),
+                                width: 76,
+                                height: 74,
+                                child: GestureDetector(
+                                  onTap: () {
+                                    SpHaptics.selection();
+                                    final peerRow = memberRows
+                                        .where((r) => r.userId == loc.userId)
+                                        .firstOrNull;
+                                    if (peerRow != null) {
+                                      _showMemberInfoSheet(context, peerRow);
+                                    }
+                                  },
+                                  child: _MapAvatarPin(
+                                    initials: loc.initials,
+                                    label: _firstNameOf(loc.fullName),
+                                    borderColor: activeSosAlerts
+                                            .any((e) => e.userId == loc.userId)
+                                        ? statusColors.emergency
+                                        : switch (loc.freshnessAt(nowUtc)) {
+                                            LocationFreshness.live =>
+                                              statusColors.safe,
+                                            LocationFreshness.stale =>
+                                              statusColors.attention,
+                                            LocationFreshness.offline =>
+                                              statusColors.offline,
+                                          },
+                                    isSelf: false,
+                                    fillColor: _peerPinColor(loc.userId),
+                                    pulseHalo: activeSosAlerts
+                                            .any((e) => e.userId == loc.userId) ||
+                                        loc.freshnessAt(nowUtc) ==
+                                            LocationFreshness.live,
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
+            ),
             ),
           ),
 
@@ -1389,28 +1440,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       _ConnectedMemberCard(
                         row: row,
                         onTap: () {
+                          SpHaptics.selection();
                           if (row.point != null) {
                             _recenterMap(row.point);
                           }
-                          _showMemberInfoSheet(context, row);
+                          _showMemberInfoSheet(
+                            context,
+                            row,
+                            fallbackCircleId: mapState.selectedCircleId,
+                          );
                         },
-                        onLiveRefresh: row.isSelf
-                            ? () => _refreshMyOwnGps(context)
-                            : () => _requestMemberLiveNow(
-                                  context,
-                                  row: row,
-                                  fallbackCircleId: mapState.selectedCircleId,
-                                ),
-                        onSmsPing: row.isSelf
-                            ? null
-                            : () => showOfflineLocationPingDialog(
-                                  context,
-                                  ref,
-                                  circleId:
-                                      row.circleId ?? mapState.selectedCircleId,
-                                  memberUserId: row.userId,
-                                  memberName: row.name,
-                                ),
                       ),
                       const SizedBox(height: 8),
                     ],
@@ -1716,16 +1755,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     if (!context.mounted) return;
     final suggestOfflineSms = err != null || !row.isLive;
     final message = err != null
-        ? '$err If in an emergency, try Offline SMS.'
+        ? '$err Try Locate via Cellular instead.'
         : (row.isLive
-            ? 'Refreshing live GPS for ${row.name}…'
-            : '${row.name} appears offline — if in an emergency, try Offline SMS.');
+            ? 'Refreshing live location for ${row.name}…'
+            : '${row.name} appears offline — try Locate via Cellular.');
     _showTimedSnackBar(
       context,
       message: message,
       action: suggestOfflineSms
           ? SnackBarAction(
-              label: 'Offline SMS',
+              label: 'Cellular Locate',
               onPressed: () => showOfflineLocationPingDialog(
                 context,
                 ref,
@@ -1738,7 +1777,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
   }
 
-  void _showMemberInfoSheet(BuildContext context, _MemberCardData row) {
+  void _showMemberInfoSheet(
+    BuildContext context,
+    _MemberCardData row, {
+    String? fallbackCircleId,
+  }) {
+    final effectiveCircleId = row.circleId ?? fallbackCircleId;
     final scheme = Theme.of(context).colorScheme;
     final statusColors = context.statusColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1896,10 +1940,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     icon: Icons.battery_std_rounded,
                     label: 'Battery $batteryLabel',
                   ),
-                  _MemberDetailChip(
-                    icon: Icons.lock_outline_rounded,
-                    label: 'AES-256 • Key v${row.keyVersion ?? 1}',
-                  ),
+                  if (row.userId.startsWith('sms-ping-'))
+                    const _MemberDetailChip(
+                      icon: Icons.cell_tower_rounded,
+                      label: 'Cellular Locate • Arrived Offline',
+                    )
+                  else
+                    const _MemberDetailChip(
+                      icon: Icons.lock_outline_rounded,
+                      label: 'Private & Encrypted',
+                    ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -1910,46 +1960,120 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       color: scheme.onSurfaceVariant,
                     ),
               ),
+              if (!row.isSelf && !row.isLive) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColors.attentionContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.cell_tower_rounded,
+                        size: 16,
+                        color: statusColors.attention,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${row.name} appears offline — Cellular Locate works without internet.',
+                          style:
+                              Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                                    color: statusColors.attention,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
-                  if (!row.isSelf) ...[
+                  if (!row.isSelf && !row.isLive) ...[
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: () {
+                          SpHaptics.selection();
                           Navigator.of(sheetCtx).pop();
-                          _requestMemberLiveNow(context, row: row);
+                          showOfflineLocationPingDialog(
+                            context,
+                            ref,
+                            circleId: effectiveCircleId,
+                            memberUserId: row.userId,
+                            memberName: row.name,
+                          );
                         },
-                        icon: const Icon(Icons.my_location_rounded, size: 17),
-                        label: const Text('Refresh GPS'),
+                        icon: const Icon(Icons.cell_tower_rounded, size: 17),
+                        label: const Text('Locate via Cellular'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () {
+                          SpHaptics.selection();
+                          Navigator.of(sheetCtx).pop();
+                          _requestMemberLiveNow(
+                            context,
+                            row: row,
+                            fallbackCircleId: effectiveCircleId,
+                          );
+                        },
+                        icon: const Icon(Icons.my_location_rounded, size: 17),
+                        label: const Text('Refresh'),
+                      ),
+                    ),
+                  ] else if (!row.isSelf) ...[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          SpHaptics.selection();
+                          Navigator.of(sheetCtx).pop();
+                          _requestMemberLiveNow(
+                            context,
+                            row: row,
+                            fallbackCircleId: effectiveCircleId,
+                          );
+                        },
+                        icon: const Icon(Icons.my_location_rounded, size: 17),
+                        label: const Text('Refresh Location'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          SpHaptics.selection();
                           Navigator.of(sheetCtx).pop();
                           showOfflineLocationPingDialog(
                             context,
                             ref,
-                            circleId: row.circleId,
+                            circleId: effectiveCircleId,
                             memberUserId: row.userId,
                             memberName: row.name,
                           );
                         },
-                        icon: const Icon(Icons.satellite_alt_rounded, size: 17),
-                        label: const Text('Offline SMS'),
+                        icon: const Icon(Icons.cell_tower_rounded, size: 17),
+                        label: const Text('Locate via Cellular'),
                       ),
                     ),
                   ] else ...[
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: () {
+                          SpHaptics.selection();
                           Navigator.of(sheetCtx).pop();
                           _refreshMyOwnGps(context);
                         },
                         icon: const Icon(Icons.my_location_rounded, size: 17),
-                        label: const Text('Refresh GPS'),
+                        label: const Text('Refresh Location'),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -1958,10 +2082,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                         onPressed: row.point == null
                             ? null
                             : () {
+                                SpHaptics.selection();
                                 Navigator.of(sheetCtx).pop();
                                 _recenterMap(row.point);
                               },
-                        icon: const Icon(Icons.center_focus_strong_rounded, size: 17),
+                        icon: const Icon(
+                          Icons.center_focus_strong_rounded,
+                          size: 17,
+                        ),
                         label: const Text('Center Map'),
                       ),
                     ),
@@ -2077,14 +2205,10 @@ class _ConnectedMemberCard extends StatelessWidget {
   const _ConnectedMemberCard({
     required this.row,
     this.onTap,
-    this.onLiveRefresh,
-    this.onSmsPing,
   });
 
   final _MemberCardData row;
   final VoidCallback? onTap;
-  final VoidCallback? onLiveRefresh;
-  final VoidCallback? onSmsPing;
 
   @override
   Widget build(BuildContext context) {
@@ -2305,107 +2429,16 @@ class _ConnectedMemberCard extends StatelessWidget {
                                 fontFamily: 'monospace',
                               ),
                         ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ],
                     ),
                   ],
                 ),
-                if (onSmsPing != null || onLiveRefresh != null) ...[
-                  const SizedBox(height: 9),
-                  Divider(
-                    height: 1,
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.07)
-                        : scheme.outlineVariant,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.end,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (onLiveRefresh != null)
-                        InkWell(
-                          onTap: onLiveRefresh,
-                          borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : scheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.14)
-                                    : scheme.outline,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.my_location_rounded,
-                                  size: 13,
-                                  color: scheme.onSurface,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Refresh GPS',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelSmall
-                                      ?.copyWith(
-                                        color: scheme.onSurface,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      if (onSmsPing != null)
-                        InkWell(
-                          onTap: onSmsPing,
-                          borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.onSurface,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.satellite_alt_rounded,
-                                  size: 13,
-                                  color: scheme.surface,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Offline SMS',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelSmall
-                                      ?.copyWith(
-                                        color: scheme.surface,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
               ],
             ),
           ),

@@ -35,6 +35,8 @@ class SecureStorageService {
   static const String _offlineSmsNumberKey = 'sp_pref_offline_sms_number';
   static const String _offlineSmsNumbersKey = 'sp_pref_offline_sms_numbers_json';
   static const String _offlineSmsSimSlotKey = 'sp_pref_offline_sms_sim_slot';
+  static const String _screenPrivacyEnabledKey =
+      'sp_pref_screen_privacy_enabled';
   static const String _permissionsPromptSeenPrefix = 'sp_perm_prompt_seen_v2_';
   static const String _privacyOnboardingPrefix = 'sp_privacy_onboarded_';
 
@@ -229,6 +231,16 @@ class SecureStorageService {
 
   Future<void> writeOfflineSmsPingEnabled(bool enabled) => _storage.write(
         key: _offlineSmsPingEnabledKey,
+        value: enabled ? 'true' : 'false',
+      );
+
+  Future<bool> readScreenPrivacyEnabled() async {
+    final raw = await _storage.read(key: _screenPrivacyEnabledKey);
+    return raw == 'true';
+  }
+
+  Future<void> writeScreenPrivacyEnabled(bool enabled) => _storage.write(
+        key: _screenPrivacyEnabledKey,
         value: enabled ? 'true' : 'false',
       );
 

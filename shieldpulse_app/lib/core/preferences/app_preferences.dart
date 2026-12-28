@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../hardware/device_hardware_service.dart';
 import '../storage/secure_storage_service.dart';
 
 /// Persisted UI and on-device intelligence preferences (Spec §20–21, §35).
@@ -15,6 +16,7 @@ class AppPreferencesState {
     this.offlineSmsPingEnabled = false,
     this.offlineSmsNumbers = const [],
     this.offlineSmsSimSlot = 1,
+    this.screenPrivacyEnabled = false,
   });
 
   static const int maxOfflineSmsNumbers = 5;
@@ -49,6 +51,10 @@ class AppPreferencesState {
   /// Preferred SIM slot for offline GSM SMS (`1` = SIM 2 default, `0` = SIM 1, `-1` = Auto).
   final int offlineSmsSimSlot;
 
+  /// Optional Android `FLAG_SECURE` toggle (blocks screenshots & recents preview).
+  /// Off by default so users can take screenshots freely unless enabled.
+  final bool screenPrivacyEnabled;
+
   AppPreferencesState copyWith({
     ThemeMode? themeMode,
     bool? reducedMotion,
@@ -59,6 +65,7 @@ class AppPreferencesState {
     bool? offlineSmsPingEnabled,
     List<String>? offlineSmsNumbers,
     int? offlineSmsSimSlot,
+    bool? screenPrivacyEnabled,
   }) {
     return AppPreferencesState(
       themeMode: themeMode ?? this.themeMode,
@@ -74,6 +81,7 @@ class AppPreferencesState {
           offlineSmsPingEnabled ?? this.offlineSmsPingEnabled,
       offlineSmsNumbers: offlineSmsNumbers ?? this.offlineSmsNumbers,
       offlineSmsSimSlot: offlineSmsSimSlot ?? this.offlineSmsSimSlot,
+      screenPrivacyEnabled: screenPrivacyEnabled ?? this.screenPrivacyEnabled,
     );
   }
 }
@@ -97,6 +105,7 @@ class AppPreferencesController extends Notifier<AppPreferencesState> {
       final offlineSmsPing = await storage.readOfflineSmsPingEnabled();
       final offlineSmsNums = await storage.readOfflineSmsNumbers();
       final offlineSmsSlot = await storage.readOfflineSmsSimSlot();
+      final screenPrivacy = await storage.readScreenPrivacyEnabled();
       final mode = switch (rawTheme) {
         'light' => ThemeMode.light,
         'system' => ThemeMode.system,
@@ -112,7 +121,11 @@ class AppPreferencesController extends Notifier<AppPreferencesState> {
         offlineSmsPingEnabled: offlineSmsPing,
         offlineSmsNumbers: offlineSmsNums,
         offlineSmsSimSlot: offlineSmsSlot,
+        screenPrivacyEnabled: screenPrivacy,
       );
+      await ref
+          .read(deviceHardwareServiceProvider)
+          .setScreenPrivacyEnabled(screenPrivacy);
     } catch (_) {
       // Ignore in headless unit/widget test environments without platform channels.
     }
@@ -163,9 +176,16 @@ class AppPreferencesController extends Notifier<AppPreferencesState> {
   }
 
   Future<void> setOfflineSmsFallbackEnabled(bool enabled) async {
-    state = state.copyWith(offlineSmsFallbackEnabled: enabled);
+    // Unified No-Internet Cellular Backup powers BOTH automatic offline SOS
+    // dispatch AND two-way on-demand Cellular Locate replies.
+    state = state.copyWith(
+      offlineSmsFallbackEnabled: enabled,
+      offlineSmsPingEnabled: enabled,
+    );
     try {
-      await ref.read(secureStorageProvider).writeOfflineSmsEnabled(enabled);
+      final storage = ref.read(secureStorageProvider);
+      await storage.writeOfflineSmsEnabled(enabled);
+      await storage.writeOfflineSmsPingEnabled(enabled);
     } catch (_) {}
   }
 
@@ -173,6 +193,18 @@ class AppPreferencesController extends Notifier<AppPreferencesState> {
     state = state.copyWith(offlineSmsPingEnabled: enabled);
     try {
       await ref.read(secureStorageProvider).writeOfflineSmsPingEnabled(enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setScreenPrivacyEnabled(bool enabled) async {
+    state = state.copyWith(screenPrivacyEnabled: enabled);
+    try {
+      await ref
+          .read(secureStorageProvider)
+          .writeScreenPrivacyEnabled(enabled);
+      await ref
+          .read(deviceHardwareServiceProvider)
+          .setScreenPrivacyEnabled(enabled);
     } catch (_) {}
   }
 

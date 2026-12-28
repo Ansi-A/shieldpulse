@@ -245,7 +245,11 @@ void main() {
     }
     await tester.pumpAndSettle();
 
-    // Scroll to bottom to exercise TextButton.icon('Preview cover') during theme transition too
+    // Open Advanced & Diagnostics to exercise TextButton.icon('Preview cover') during theme transition too
+    await tester.scrollUntilVisible(find.text('Advanced & Diagnostics'), 200);
+    await tester.tap(find.text('Advanced & Diagnostics'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Preview cover'), 200);
     await tester.ensureVisible(find.text('Preview cover'));
     await tester.pumpAndSettle();
     container.read(appPreferencesProvider.notifier).setThemeMode(ThemeMode.light);
@@ -338,19 +342,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Scroll down to Preferences card so SwitchListTile is built inside ListView
+      // Unified No-Internet Cellular Backup lives directly in Settings (no duplicate in Advanced)
       final listView = find.byType(ListView);
       await tester.scrollUntilVisible(
-        find.text('Offline GSM SMS fallback'),
+        find.text('No-Internet Cellular Backup'),
         300,
         scrollable: find.descendant(
           of: listView,
           matching: find.byType(Scrollable),
         ),
       );
-      await tester.ensureVisible(find.text('Offline GSM SMS fallback'));
+      await tester.ensureVisible(find.text('No-Internet Cellular Backup'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Offline GSM SMS fallback'));
+      await tester.tap(find.text('No-Internet Cellular Backup'));
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
