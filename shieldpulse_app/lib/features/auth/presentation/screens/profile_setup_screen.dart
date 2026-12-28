@@ -2,9 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/network/api_client.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/widgets/server_url_dialog.dart';
 import '../../../../core/widgets/sp_components.dart';
 import '../../../maps/presentation/encrypted_map_controller.dart';
 import '../../../safety/data/safety_repository.dart';
@@ -139,7 +137,6 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
     final user = authState.user;
-    final serverUrl = ref.watch(apiBaseUrlProvider);
 
     final nextKey = _userSyncKey(user);
     if (nextKey != _syncedUserKey) {
@@ -323,14 +320,6 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                 Card(
                   child: Column(
                     children: [
-                      ListTile(
-                        leading: const Icon(Icons.dns_outlined),
-                        title: const Text('Backend Server URL'),
-                        subtitle: Text(serverUrl),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => showServerUrlDialog(context, ref),
-                      ),
-                      const Divider(height: 1),
                       ListTile(
                         leading: const Icon(
                           Icons.logout_rounded,

@@ -2,8 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/network/api_client.dart';
-import '../../../../core/widgets/server_url_dialog.dart';
 import '../../../../core/widgets/sp_components.dart';
 
 /// Quietpane obsidian-glass entry screen.
@@ -14,7 +12,6 @@ class WelcomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final serverUrl = ref.watch(apiBaseUrlProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -30,16 +27,6 @@ class WelcomeScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => showServerUrlDialog(context, ref),
-                          icon: const Icon(Icons.dns_outlined, size: 17),
-                          label: const Text('Server'),
-                        ),
-                      ],
-                    ),
                     const Spacer(),
                     const Center(
                       child: ShieldPulseLogo(
@@ -103,12 +90,6 @@ class WelcomeScreen extends ConsumerWidget {
                     OutlinedButton(
                       onPressed: () => context.push('/login'),
                       child: const Text('Sign in'),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      serverUrl,
-                      style: textTheme.bodySmall,
-                      textAlign: TextAlign.center,
                     ),
                   ],
                 ),

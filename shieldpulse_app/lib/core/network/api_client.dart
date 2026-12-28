@@ -31,7 +31,16 @@ class ApiBaseUrlNotifier extends Notifier<String> {
   Future<void> loadSavedUrl() async {
     final saved = await ref.read(secureStorageProvider).readApiBaseUrl();
     if (saved != null && AppConfig.isValidHttpUrl(saved)) {
-      state = AppConfig.normalizeBaseUrl(saved);
+      final normalized = AppConfig.normalizeBaseUrl(saved);
+      final host = Uri.tryParse(normalized)?.host.toLowerCase() ?? '';
+      // Auto-migrate stale emulator loopback or expired quick-tunnel URLs to
+      // the live production server so upgraded devices never hang on startup.
+      if (host == '10.0.2.2' || host.endsWith('.trycloudflare.com')) {
+        await ref.read(secureStorageProvider).deleteApiBaseUrl();
+        state = AppConfig.normalizeBaseUrl(AppConfig.defaultApiBaseUrl);
+        return;
+      }
+      state = normalized;
     }
   }
 

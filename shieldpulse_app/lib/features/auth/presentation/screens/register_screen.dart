@@ -2,8 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/network/api_client.dart';
-import '../../../../core/widgets/server_url_dialog.dart';
 import '../../../../core/widgets/sp_components.dart';
 import '../auth_controller.dart';
 
@@ -49,19 +47,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
-    final serverUrl = ref.watch(apiBaseUrlProvider);
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Create account'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => showServerUrlDialog(context, ref),
-            icon: const Icon(Icons.dns_outlined, size: 18),
-            label: const Text('Server'),
-          ),
-        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -207,12 +197,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           context.pushReplacement('/login');
                         },
                   child: const Text('Already have an account? Sign in'),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Server: $serverUrl',
-                  style: textTheme.bodySmall,
-                  textAlign: TextAlign.center,
                 ),
               ],
             ),
