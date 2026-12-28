@@ -14,6 +14,9 @@ Endpoints:
 - DELETE /api/v1/circles/{circle_id}
 """
 
+import base64
+import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List
@@ -390,16 +393,63 @@ def join_circle_by_invite(
                 detail="Your join request is already pending approval from the circle owner.",
             )
 
-    pending_member = CircleMember(
+    owner_member = next(
+        (m for m in circle.members if m.user_id == circle.owner_id and m.role == "owner"),
+        None,
+    )
+    direct_approved = False
+    if payload.direct_approval_proof is not None or payload.direct_approval_exp is not None:
+        if (
+            payload.direct_approval_proof is None
+            or payload.direct_approval_exp is None
+            or owner_member is None
+            or not owner_member.encrypted_key_envelope
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid face-to-face approval proof.",
+            )
+        now_ts = int(_utc_now().timestamp())
+        # Allow up to 24h for offline-queued joins to reconnect while rejecting
+        # expired or far-future forged timestamps.
+        if (
+            payload.direct_approval_exp < now_ts - 86400
+            or payload.direct_approval_exp > now_ts + 86400
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="This face-to-face approval QR has expired. Ask the owner to share a fresh QR.",
+            )
+        msg = (
+            f"sp-f2f-v1:{circle.id}:{circle.invite_code}:"
+            f"{circle.key_version}:{payload.direct_approval_exp}"
+        ).encode("utf-8")
+        expected_mac = hmac.new(
+            owner_member.encrypted_key_envelope.encode("utf-8"),
+            msg,
+            hashlib.sha256,
+        ).digest()
+        expected_b64url = base64.urlsafe_b64encode(expected_mac).decode("ascii").rstrip("=")
+        provided = payload.direct_approval_proof.strip().rstrip("=")
+        if not hmac.compare_digest(expected_b64url, provided):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Face-to-face approval signature verification failed.",
+            )
+        direct_approved = True
+
+    new_member = CircleMember(
         circle_id=circle.id,
         user_id=current_user.id,
         role="member",
-        status="pending",
-        encrypted_key_envelope=None,
+        status="active" if direct_approved else "pending",
+        encrypted_key_envelope=(
+            payload.self_encrypted_key_envelope if direct_approved else None
+        ),
         key_version=circle.key_version,
         safety_status="offline",
     )
-    db.add(pending_member)
+    db.add(new_member)
     try:
         db.commit()
     except IntegrityError:
@@ -411,18 +461,34 @@ def join_circle_by_invite(
 
     refreshed = _load_circle_or_404(db, circle.id)
     membership = _require_membership(refreshed, current_user.id)
-    realtime_hub.broadcast_from_sync(
-        [refreshed.owner_id],
-        {
-            "type": "circle.join_requested",
-            "circle_id": refreshed.id,
-            "circle_name": refreshed.name,
-            "member_id": pending_member.id,
-            "user_id": current_user.id,
-            "requester_name": current_user.full_name,
-            "requester_email": current_user.email,
-        },
-    )
+    if direct_approved:
+        active_ids = [
+            m.user_id for m in refreshed.members if m.status == "active"
+        ]
+        realtime_hub.broadcast_from_sync(
+            active_ids,
+            {
+                "type": "circle.member_approved",
+                "circle_id": refreshed.id,
+                "circle_name": refreshed.name,
+                "member_id": new_member.id,
+                "user_id": current_user.id,
+                "member_name": current_user.full_name,
+            },
+        )
+    else:
+        realtime_hub.broadcast_from_sync(
+            [refreshed.owner_id],
+            {
+                "type": "circle.join_requested",
+                "circle_id": refreshed.id,
+                "circle_name": refreshed.name,
+                "member_id": new_member.id,
+                "user_id": current_user.id,
+                "requester_name": current_user.full_name,
+                "requester_email": current_user.email,
+            },
+        )
     return _build_circle_summary(refreshed, membership)
 
 

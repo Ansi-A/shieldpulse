@@ -251,20 +251,50 @@ class CirclesRepository {
   }) async {
     final keyBytes = parsed.decodeCircleKeyBytes();
     final keyVersion = parsed.keyVersion ?? 1;
+    SecretKey? savedKey;
     if (keyBytes != null && parsed.circleId != null) {
+      savedKey = SecretKey(keyBytes);
       await _keyExchange.saveCircleKey(
         userId: userId,
         circleId: parsed.circleId!,
-        circleKey: SecretKey(keyBytes),
+        circleKey: savedKey,
         keyVersion: keyVersion,
       );
     }
 
+    final identity = await _keyExchange.ensureIdentityKeyPair(userId);
+    String? selfEnvelope;
+    if (savedKey != null && parsed.hasDirectApprovalProof) {
+      selfEnvelope = await _keyExchange.sealCircleKeyForRecipient(
+        circleKey: savedKey,
+        recipientPublicKeyBase64: identity.publicKeyBase64,
+        senderIdentity: identity,
+        circleId: parsed.circleId,
+        keyVersion: keyVersion,
+      );
+    }
+
+    final joinBody = <String, dynamic>{
+      'invite_code': parsed.inviteCode,
+      if (parsed.hasDirectApprovalProof) ...{
+        'direct_approval_exp': parsed.directApprovalExp,
+        'direct_approval_proof': parsed.directApprovalProof,
+        if (selfEnvelope != null) 'self_encrypted_key_envelope': selfEnvelope,
+      },
+    };
+
     try {
-      final summary = await joinCircle(
+      await ensureIdentityPublicKeySynced(
         userId: userId,
-        inviteCode: parsed.inviteCode,
         knownServerPublicKey: knownServerPublicKey,
+      );
+      final json = await _apiClient.postJson(
+        '${AppConfig.apiV1Path}/circles/join',
+        body: joinBody,
+      );
+      final summary = await _resolveLocalKeyState(
+        userId,
+        SafetyCircleSummary.fromJson(json),
       );
       return CircleJoinResult(circle: summary, pairedOffline: false);
     } on ApiException catch (error) {
@@ -291,9 +321,6 @@ class CirclesRepository {
         await _upsertSingleCachedCircle(resolved);
 
         if (_offlineSyncQueue != null) {
-          // Ensure our X25519 public key uploads BEFORE /circles/join replays
-          // so the circle owner can approve immediately with zero race condition.
-          final identity = await _keyExchange.ensureIdentityKeyPair(userId);
           if (knownServerPublicKey != identity.publicKeyBase64) {
             await _offlineSyncQueue.enqueue(
               actionType: 'public_key_sync',
@@ -307,7 +334,7 @@ class CirclesRepository {
             actionType: 'circle_join',
             httpMethod: 'POST',
             endpointPath: '${AppConfig.apiV1Path}/circles/join',
-            body: {'invite_code': parsed.inviteCode},
+            body: joinBody,
             deduplicateIdentical: true,
           );
         }

@@ -426,3 +426,80 @@ def test_member_removal_clears_location_and_atomic_key_rotation(
         ).status_code
         == 200
     )
+
+
+def test_face_to_face_signed_approval_auto_activates_and_rejects_forged(
+    client: TestClient,
+) -> None:
+    """Owner-signed HMAC face-to-face QR auto-activates joiner with zero second approval."""
+    import hashlib
+    import hmac
+    import time
+
+    owner_headers, _ = _register_user(client, "f2f_owner@example.com", "F2F Owner", 11)
+    joiner_headers, _ = _register_user(client, "f2f_join@example.com", "F2F Joiner", 12)
+    attacker_headers, _ = _register_user(client, "f2f_bad@example.com", "F2F Attacker", 13)
+
+    owner_env = _sample_envelope("owner-f2f-secret")
+    circle = client.post(
+        "/api/v1/circles",
+        headers=owner_headers,
+        json={"name": "F2F Vault", "encrypted_key_envelope": owner_env},
+    ).json()
+    cid = circle["id"]
+    invite = circle["invite_code"]
+    exp = int(time.time()) + 300
+
+    # 1. Forged proof is rejected with 403
+    forged = client.post(
+        "/api/v1/circles/join",
+        headers=attacker_headers,
+        json={
+            "invite_code": invite,
+            "direct_approval_exp": exp,
+            "direct_approval_proof": "A" * 43,
+        },
+    )
+    assert forged.status_code == 403
+
+    # 2. Expired proof (>24h old) is rejected with 410
+    old_exp = int(time.time()) - 90000
+    old_mac = hmac.new(
+        owner_env.encode("utf-8"),
+        f"sp-f2f-v1:{cid}:{invite}:1:{old_exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    old_proof = base64.urlsafe_b64encode(old_mac).decode("ascii").rstrip("=")
+    expired = client.post(
+        "/api/v1/circles/join",
+        headers=attacker_headers,
+        json={
+            "invite_code": invite,
+            "direct_approval_exp": old_exp,
+            "direct_approval_proof": old_proof,
+        },
+    )
+    assert expired.status_code == 410
+
+    # 3. Valid owner-signed proof activates immediately (status == active, no second approval!)
+    valid_mac = hmac.new(
+        owner_env.encode("utf-8"),
+        f"sp-f2f-v1:{cid}:{invite}:1:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    valid_proof = base64.urlsafe_b64encode(valid_mac).decode("ascii").rstrip("=")
+    self_env = _sample_envelope("joiner-self-backup")
+    ok = client.post(
+        "/api/v1/circles/join",
+        headers=joiner_headers,
+        json={
+            "invite_code": invite,
+            "direct_approval_exp": exp,
+            "direct_approval_proof": valid_proof,
+            "self_encrypted_key_envelope": self_env,
+        },
+    )
+    assert ok.status_code == 201
+    body = ok.json()
+    assert body["my_status"] == "active"
+    assert body["my_encrypted_key_envelope"] == self_env

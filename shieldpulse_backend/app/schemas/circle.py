@@ -118,11 +118,29 @@ class CreateCircleRequest(BaseModel):
 
 class JoinCircleRequest(BaseModel):
     invite_code: str = Field(..., min_length=6, max_length=24)
+    direct_approval_exp: Optional[int] = Field(default=None, ge=1)
+    direct_approval_proof: Optional[str] = Field(
+        default=None,
+        min_length=32,
+        max_length=128,
+    )
+    self_encrypted_key_envelope: Optional[str] = Field(
+        default=None,
+        min_length=64,
+        max_length=4096,
+    )
 
     @field_validator("invite_code")
     @classmethod
     def normalize_code(cls, value: str) -> str:
         return value.strip().upper().replace(" ", "")
+
+    @field_validator("self_encrypted_key_envelope")
+    @classmethod
+    def validate_optional_envelope(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _validate_encrypted_envelope(value)
 
 
 class ApproveMemberRequest(BaseModel):

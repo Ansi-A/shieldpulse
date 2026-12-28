@@ -32,6 +32,7 @@ class CircleDetailScreen extends ConsumerStatefulWidget {
 class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
   String? _busyMemberId;
   bool _isMutatingCircle = false;
+  bool _preApproveFaceToFace = true;
 
   Future<void> _copyInviteCode(String code) async {
     await Clipboard.setData(ClipboardData(text: code));
@@ -240,6 +241,21 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
         if (key != null) {
           final bytes = await key.extractBytes();
           if (bytes.length == 32) {
+            int? exp;
+            String? proof;
+            if (_preApproveFaceToFace &&
+                circle.isOwner &&
+                circle.myEncryptedKeyEnvelope != null &&
+                circle.myEncryptedKeyEnvelope!.isNotEmpty) {
+              exp = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000 + 300;
+              proof = await InviteQrCodec.computeDirectApprovalProof(
+                ownerKeyEnvelope: circle.myEncryptedKeyEnvelope!,
+                circleId: circle.id,
+                inviteCode: code,
+                keyVersion: circle.keyVersion,
+                expUnixSeconds: exp,
+              );
+            }
             return InviteQrCodec.encodeOfflinePairingUri(
               inviteCode: code,
               circleId: circle.id,
@@ -247,6 +263,8 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
               keyVersion: circle.keyVersion,
               circleKeyBytes: bytes,
               ownerName: userName,
+              directApprovalExp: exp,
+              directApprovalProof: proof,
             );
           }
         }
@@ -517,7 +535,27 @@ class _CircleDetailScreenState extends ConsumerState<CircleDetailScreen> {
                             'Scan this QR face-to-face to connect — works both online and completely offline. When offline, Cellular Locate works immediately and syncs automatically once internet returns.',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
-                          const SizedBox(height: 16),
+                          if (circle.isOwner &&
+                              circle.myEncryptedKeyEnvelope != null &&
+                              circle.myEncryptedKeyEnvelope!.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: const Text('1-Tap Approve & Share'),
+                              subtitle: Text(
+                                _preApproveFaceToFace
+                                    ? 'Pre-approved — joins instantly with no second approval when online.'
+                                    : 'Off — you will manually approve join requests when online.',
+                              ),
+                              value: _preApproveFaceToFace,
+                              onChanged: (v) {
+                                SpHaptics.selection();
+                                setState(() => _preApproveFaceToFace = v);
+                              },
+                            ),
+                          ],
+                          const SizedBox(height: 12),
                           Center(
                             child: Container(
                               padding: const EdgeInsets.all(14),

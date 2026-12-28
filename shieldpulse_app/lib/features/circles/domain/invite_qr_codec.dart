@@ -1,11 +1,14 @@
 import 'dart:convert';
 
+import 'package:cryptography/cryptography.dart';
+
 /// Parsed result of a scanned ShieldPulse Circle QR code.
 ///
 /// Supports both:
-/// - **Offline-ready direct pairing QR** (`shieldpulse://join?code=...&cid=...&name=...&kv=...&key=...`),
-///   which carries the Circle's AES-256-GCM key for instant face-to-face pairing
-///   even with zero internet (and queues server registration for reconnect).
+/// - **Offline-ready direct pairing QR** (`shieldpulse://join?code=...&cid=...&name=...&kv=...&key=...&exp=...&proof=...`),
+///   which carries the Circle's AES-256-GCM key + an optional owner-signed
+///   face-to-face approval proof so the joiner activates immediately both
+///   offline and upon server sync (zero second approval needed).
 /// - **Standard / legacy invite QR or manual code** (`SP-XXXX-XXXX`).
 class ParsedInviteQr {
   const ParsedInviteQr({
@@ -15,6 +18,8 @@ class ParsedInviteQr {
     this.keyVersion,
     this.circleKeyBase64,
     this.ownerName,
+    this.directApprovalExp,
+    this.directApprovalProof,
   });
 
   final String inviteCode;
@@ -23,6 +28,8 @@ class ParsedInviteQr {
   final int? keyVersion;
   final String? circleKeyBase64;
   final String? ownerName;
+  final int? directApprovalExp;
+  final String? directApprovalProof;
 
   /// True when the QR carries a valid 32-byte Circle Key for instant offline
   /// in-person pairing (Cellular Locate works immediately with zero internet).
@@ -40,6 +47,14 @@ class ParsedInviteQr {
       return false;
     }
   }
+
+  /// True when the owner pre-approved this face-to-face QR with an HMAC proof
+  /// so the backend activates membership automatically without a second tap.
+  bool get hasDirectApprovalProof =>
+      directApprovalExp != null &&
+      directApprovalExp! > 0 &&
+      directApprovalProof != null &&
+      directApprovalProof!.length >= 32;
 
   List<int>? decodeCircleKeyBytes() {
     if (!hasOfflineKeyBundle) return null;
@@ -65,8 +80,30 @@ abstract final class InviteQrCodec {
     ).toString();
   }
 
+  /// Computes the owner-signed face-to-face approval HMAC-SHA256 proof using
+  /// the owner's server-stored `encrypted_key_envelope` (zero-knowledge: never
+  /// exposes the plaintext AES-256-GCM circle key to the server).
+  static Future<String> computeDirectApprovalProof({
+    required String ownerKeyEnvelope,
+    required String circleId,
+    required String inviteCode,
+    required int keyVersion,
+    required int expUnixSeconds,
+  }) async {
+    final normalizedCode = inviteCode.trim().toUpperCase().replaceAll(' ', '');
+    final msg = utf8.encode(
+      'sp-f2f-v1:$circleId:$normalizedCode:$keyVersion:$expUnixSeconds',
+    );
+    final mac = await Hmac.sha256().calculateMac(
+      msg,
+      secretKey: SecretKey(utf8.encode(ownerKeyEnvelope)),
+    );
+    return base64UrlEncode(mac.bytes).replaceAll('=', '');
+  }
+
   /// Encodes an in-person QR payload that works identically both **online** and
-  /// **completely offline** (carries the 32-byte Circle Key in base64url).
+  /// **completely offline** (carries the 32-byte Circle Key + optional
+  /// owner-signed face-to-face auto-approval proof).
   static String encodeOfflinePairingUri({
     required String inviteCode,
     required String circleId,
@@ -74,6 +111,8 @@ abstract final class InviteQrCodec {
     required int keyVersion,
     required List<int> circleKeyBytes,
     String? ownerName,
+    int? directApprovalExp,
+    String? directApprovalProof,
   }) {
     final normalized = inviteCode.trim().toUpperCase().replaceAll(' ', '');
     final keyB64Url = base64UrlEncode(circleKeyBytes).replaceAll('=', '');
@@ -88,6 +127,10 @@ abstract final class InviteQrCodec {
         'key': keyB64Url,
         if (ownerName != null && ownerName.trim().isNotEmpty)
           'owner': ownerName.trim(),
+        if (directApprovalExp != null && directApprovalProof != null) ...{
+          'exp': '$directApprovalExp',
+          'proof': directApprovalProof,
+        },
       },
     ).toString();
   }
@@ -114,6 +157,8 @@ abstract final class InviteQrCodec {
         final kv = int.tryParse(uri.queryParameters['kv'] ?? '');
         final key = uri.queryParameters['key']?.trim();
         final owner = uri.queryParameters['owner']?.trim();
+        final exp = int.tryParse(uri.queryParameters['exp'] ?? '');
+        final proof = uri.queryParameters['proof']?.trim();
         return ParsedInviteQr(
           inviteCode: code,
           circleId: (cid != null && cid.isNotEmpty) ? cid : null,
@@ -121,6 +166,9 @@ abstract final class InviteQrCodec {
           keyVersion: (kv != null && kv >= 1) ? kv : 1,
           circleKeyBase64: (key != null && key.isNotEmpty) ? key : null,
           ownerName: (owner != null && owner.isNotEmpty) ? owner : null,
+          directApprovalExp: (exp != null && exp > 0) ? exp : null,
+          directApprovalProof:
+              (proof != null && proof.isNotEmpty) ? proof : null,
         );
       }
     }

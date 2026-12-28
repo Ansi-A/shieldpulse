@@ -222,5 +222,34 @@ void main() {
       expect(bad.hasOfflineKeyBundle, isFalse);
       expect(bad.decodeCircleKeyBytes(), isNull);
     });
+
+    test('signs and round-trips face-to-face direct approval HMAC proof',
+        () async {
+      final rawKey = List<int>.generate(32, (i) => (i * 11 + 5) & 0xff);
+      final proof = await InviteQrCodec.computeDirectApprovalProof(
+        ownerKeyEnvelope: '{"sample":"owner-envelope"}',
+        circleId: 'circle-f2f',
+        inviteCode: 'SP-9A8B-7C6D',
+        keyVersion: 1,
+        expUnixSeconds: 1800000300,
+      );
+      expect(proof.length, greaterThanOrEqualTo(43));
+
+      final uri = InviteQrCodec.encodeOfflinePairingUri(
+        inviteCode: 'SP-9A8B-7C6D',
+        circleId: 'circle-f2f',
+        circleName: 'Home Vault',
+        keyVersion: 1,
+        circleKeyBytes: rawKey,
+        directApprovalExp: 1800000300,
+        directApprovalProof: proof,
+      );
+      final parsed = InviteQrCodec.parsePayload(uri);
+      expect(parsed, isNotNull);
+      expect(parsed!.hasOfflineKeyBundle, isTrue);
+      expect(parsed.hasDirectApprovalProof, isTrue);
+      expect(parsed.directApprovalExp, 1800000300);
+      expect(parsed.directApprovalProof, proof);
+    });
   });
 }
