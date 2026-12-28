@@ -5,19 +5,20 @@
 /// flutter run --dart-define=API_BASE_URL=http://192.168.1.42:8000
 /// ```
 ///
-/// Defaults to `http://10.0.2.2:8000` (Android emulator host loopback).
-/// Users can also override this URL at runtime from the Server URL dialog
-/// stored in local secure storage (useful for physical Android phones on Wi-Fi).
+/// Defaults to ShieldPulse's live Render + Neon Postgres API
+/// (`https://shieldpulse-api.onrender.com`) so fresh installs connect
+/// automatically over HTTPS/WSS with zero manual server setup.
+/// Users can still override this URL at runtime from Advanced Settings.
 abstract final class AppConfig {
   static const String defaultApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000',
+    defaultValue: 'https://shieldpulse-api.onrender.com',
   );
 
   static const String apiV1Path = '/api/v1';
 
-  static const Duration connectTimeout = Duration(seconds: 12);
-  static const Duration receiveTimeout = Duration(seconds: 15);
+  static const Duration connectTimeout = Duration(seconds: 25);
+  static const Duration receiveTimeout = Duration(seconds: 30);
 
   /// Normalizes a user-supplied server URL (trims whitespace & trailing slash).
   static String normalizeBaseUrl(String raw) {
