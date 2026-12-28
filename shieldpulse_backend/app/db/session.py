@@ -117,7 +117,7 @@ def init_db() -> None:
             with engine.begin() as conn:
                 conn.execute(
                     text(
-                        "ALTER TABLE circles ADD COLUMN key_rotation_required BOOLEAN NOT NULL DEFAULT 0"
+                        "ALTER TABLE circles ADD COLUMN key_rotation_required BOOLEAN NOT NULL DEFAULT FALSE"
                     )
                 )
 
