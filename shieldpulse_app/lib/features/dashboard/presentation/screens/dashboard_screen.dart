@@ -2060,23 +2060,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: row.point == null
-                            ? null
-                            : () {
-                                SpHaptics.selection();
-                                Navigator.of(sheetCtx).pop();
-                                _recenterMap(row.point);
-                              },
-                        icon: const Icon(
-                          Icons.center_focus_strong_rounded,
-                          size: 17,
-                        ),
-                        label: const Text('Center Map'),
+                        onPressed: () {
+                          SpHaptics.selection();
+                          Navigator.of(sheetCtx).pop();
+                          showSendMyLocationCellularDialog(context, ref);
+                        },
+                        icon: const Icon(Icons.cell_tower_rounded, size: 17),
+                        label: const Text('Send via Cellular'),
                       ),
                     ),
                   ],
                 ],
               ),
+              if (row.isSelf && row.point != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    SpHaptics.selection();
+                    Navigator.of(sheetCtx).pop();
+                    _recenterMap(row.point);
+                  },
+                  icon: const Icon(Icons.center_focus_strong_rounded, size: 17),
+                  label: const Text('Center Map on Me'),
+                ),
+              ],
             ],
           ),
         ),

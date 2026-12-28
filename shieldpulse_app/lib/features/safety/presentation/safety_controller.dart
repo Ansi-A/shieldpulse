@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/crypto/aes_gcm_crypto.dart';
 import '../../../core/hardware/device_hardware_service.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/offline_sync_queue.dart';
 import '../../../core/network/realtime_sync_service.dart';
 import '../../../core/notifications/local_notification_service.dart';
 import '../../../core/preferences/app_preferences.dart';
@@ -165,6 +167,8 @@ class SafetyController extends Notifier<SafetyState> {
   String? _pendingSosNote;
   DateTime? _lastSosDispatchedAt;
   final Set<String> _capturedAudioEventIds = <String>{};
+  Uint8List? _pendingOfflineAudioBytes;
+  String? _pendingOfflineAudioUserId;
 
   @override
   SafetyState build() {
@@ -309,6 +313,36 @@ class SafetyController extends Notifier<SafetyState> {
               isEmergency: true,
             ),
           );
+        }
+      }
+
+      // If an offline SOS recorded a 15s evidence audio clip while disconnected,
+      // encrypt & upload it automatically the moment the SOS gets a server ID.
+      if (_pendingOfflineAudioBytes != null) {
+        if (_pendingOfflineAudioUserId != user.id) {
+          _pendingOfflineAudioBytes = null;
+          _pendingOfflineAudioUserId = null;
+        } else {
+          final myServerSos = events
+              .where(
+                (e) =>
+                    e.isActiveSos &&
+                    e.userId == user.id &&
+                    !e.id.startsWith('offline-'),
+              )
+              .firstOrNull;
+          if (myServerSos != null) {
+            final pendingBytes = _pendingOfflineAudioBytes!;
+            _pendingOfflineAudioBytes = null;
+            _pendingOfflineAudioUserId = null;
+            unawaited(
+              _encryptAndUploadOrQueueAudio(
+                userId: user.id,
+                safetyEventId: myServerSos.id,
+                audioBytes: pendingBytes,
+              ),
+            );
+          }
         }
       }
     } on ApiException catch (e) {
@@ -603,11 +637,15 @@ class SafetyController extends Notifier<SafetyState> {
       await refreshAll();
       ref.read(circlesListControllerProvider.notifier).silentRefresh();
 
-      // Step 3A: Start 10-second Zero-Knowledge Black-Box Audio Clue capture
-      // immediately on confirmed SOS (non-blocking, never delays SOS).
-      if (!queuedOffline && !record.id.startsWith('offline-')) {
-        unawaited(captureAudioClueForEvent(record.id));
-      }
+      // Step 3A: Start 15-second Zero-Knowledge Black-Box Audio Clue capture
+      // on ALL SOS triggers (online OR offline) strictly when user opted in
+      // (`sosAudioEnabled == true`). Never delays SOS delivery.
+      unawaited(
+        captureAudioClueForEvent(
+          record.id,
+          isQueuedOfflineSos: queuedOffline || record.id.startsWith('offline-'),
+        ),
+      );
 
       // Step 3B: If internet is cut (queued offline) and user opted into
       // SIM-based Offline GSM SMS fallback, dispatch cellular SMS directly.
@@ -624,10 +662,17 @@ class SafetyController extends Notifier<SafetyState> {
     }
   }
 
-  /// Captures a single 10-second AES-256-GCM black-box audio clue for [safetyEventId].
-  /// Safe to call from both foreground SOS and background-surfaced covert triggers
-  /// because [_capturedAudioEventIds] prevents duplicate recordings per event.
-  Future<void> captureAudioClueForEvent(String safetyEventId) async {
+  /// Captures a single 15-second AES-256-GCM black-box audio clue for [safetyEventId].
+  /// Strictly gated by user opt-in (`sosAudioEnabled`) and microphone permission.
+  /// Works for ALL SOS triggers — online or offline:
+  /// - Online: encrypts & uploads immediately (queuing in OfflineSyncQueue if
+  ///   internet drops mid-recording).
+  /// - Offline SOS: records immediately, holds the clip in memory/queue, and
+  ///   uploads encrypted automatically as soon as the SOS syncs to the server.
+  Future<void> captureAudioClueForEvent(
+    String safetyEventId, {
+    bool isQueuedOfflineSos = false,
+  }) async {
     if (!ref.read(appPreferencesProvider).sosAudioEnabled) {
       return;
     }
@@ -680,27 +725,63 @@ class SafetyController extends Notifier<SafetyState> {
         return;
       }
 
-      final storage = ref.read(secureStorageProvider);
-      final crypto = ref.read(aesGcmCryptoProvider);
-      final repo = ref.read(safetyRepositoryProvider);
-      int uploadedCount = 0;
+      if (isQueuedOfflineSos || safetyEventId.startsWith('offline-')) {
+        _pendingOfflineAudioBytes = audioBytes;
+        _pendingOfflineAudioUserId = user.id;
+        state = state.copyWith(
+          isRecordingAudioClue: false,
+          audioClueStatusMessage:
+              '15s SOS audio recorded offline — queued to encrypt & upload once internet returns.',
+        );
+        return;
+      }
 
-      for (final circle in activeCircles) {
-        final keyB64 = await storage.readCircleKey(
-          user.id,
-          circle.id,
-          keyVersion: circle.keyVersion,
-        );
-        if (keyB64 == null || keyB64.isEmpty) continue;
-        final secretKey = crypto.importKeyBase64(keyB64);
-        final aad = utf8.encode(
-          'quietpane:audio-clue:v1:circle:${circle.id}:event:$safetyEventId',
-        );
-        final encrypted = await crypto.encryptBytes(
-          plaintext: audioBytes,
-          secretKey: secretKey,
-          aad: aad,
-        );
+      await _encryptAndUploadOrQueueAudio(
+        userId: user.id,
+        safetyEventId: safetyEventId,
+        audioBytes: audioBytes,
+      );
+    } catch (_) {
+      state = state.copyWith(
+        isRecordingAudioClue: false,
+        audioClueStatusMessage:
+            'Audio clue upload failed — SOS alert remains active.',
+      );
+    }
+  }
+
+  Future<void> _encryptAndUploadOrQueueAudio({
+    required String userId,
+    required String safetyEventId,
+    required Uint8List audioBytes,
+  }) async {
+    final circles =
+        ref.read(circlesListControllerProvider).valueOrNull ?? const [];
+    final activeCircles = circles.where((c) => c.myStatus == 'active').toList();
+    final storage = ref.read(secureStorageProvider);
+    final crypto = ref.read(aesGcmCryptoProvider);
+    final repo = ref.read(safetyRepositoryProvider);
+    final offlineQueue = ref.read(offlineSyncQueueProvider);
+    int uploadedCount = 0;
+    int queuedCount = 0;
+
+    for (final circle in activeCircles) {
+      final keyB64 = await storage.readCircleKey(
+        userId,
+        circle.id,
+        keyVersion: circle.keyVersion,
+      );
+      if (keyB64 == null || keyB64.isEmpty) continue;
+      final secretKey = crypto.importKeyBase64(keyB64);
+      final aad = utf8.encode(
+        'quietpane:audio-clue:v1:circle:${circle.id}:event:$safetyEventId',
+      );
+      final encrypted = await crypto.encryptBytes(
+        plaintext: audioBytes,
+        secretKey: secretKey,
+        aad: aad,
+      );
+      try {
         await repo.uploadEncryptedAudioClue(
           safetyEventId: safetyEventId,
           circleId: circle.id,
@@ -712,33 +793,54 @@ class SafetyController extends Notifier<SafetyState> {
           byteSize: audioBytes.length,
         );
         uploadedCount++;
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await offlineQueue.enqueue(
+            actionType: 'sos_audio_clue',
+            httpMethod: 'POST',
+            endpointPath: '/api/v1/safety/sos/$safetyEventId/audio',
+            body: {
+              'circle_id': circle.id,
+              'key_version': circle.keyVersion,
+              'algorithm': 'AES-256-GCM',
+              'nonce_b64': encrypted.nonceBase64,
+              'ciphertext_b64': encrypted.ciphertextBase64,
+              'mac_b64': encrypted.macBase64,
+              'duration_seconds': 15,
+              'byte_size': audioBytes.length,
+            },
+          );
+          queuedCount++;
+        } else {
+          rethrow;
+        }
       }
+    }
 
-      if (uploadedCount > 0) {
-        await repo.logLocalEvent(
-          eventType: 'sos_audio_clue_uploaded',
-          statusCode: 'emergency',
-          detail:
-              '15s black-box audio clue encrypted (AES-256-GCM) and uploaded to active circles.',
-        );
-        ref.read(audioClueRefreshTickProvider.notifier).state++;
-        state = state.copyWith(
-          isRecordingAudioClue: false,
-          audioClueStatusMessage:
-              '15s black-box audio encrypted (AES-256-GCM) & uploaded to active circles.',
-        );
-      } else {
-        state = state.copyWith(
-          isRecordingAudioClue: false,
-          audioClueStatusMessage:
-              'No synced circle key found to encrypt the audio clue.',
-        );
-      }
-    } catch (_) {
+    if (uploadedCount > 0) {
+      await repo.logLocalEvent(
+        eventType: 'sos_audio_clue_uploaded',
+        statusCode: 'emergency',
+        detail:
+            '15s black-box audio clue encrypted (AES-256-GCM) and uploaded to active circles.',
+      );
+      ref.read(audioClueRefreshTickProvider.notifier).state++;
       state = state.copyWith(
         isRecordingAudioClue: false,
         audioClueStatusMessage:
-            'Audio clue upload failed — SOS alert remains active.',
+            '15s black-box audio encrypted (AES-256-GCM) & uploaded to active circles.',
+      );
+    } else if (queuedCount > 0) {
+      state = state.copyWith(
+        isRecordingAudioClue: false,
+        audioClueStatusMessage:
+            '15s black-box audio encrypted & queued offline — will upload automatically on reconnect.',
+      );
+    } else {
+      state = state.copyWith(
+        isRecordingAudioClue: false,
+        audioClueStatusMessage:
+            'No synced circle key found to encrypt the audio clue.',
       );
     }
   }
