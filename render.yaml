@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: shieldpulse-api
+    runtime: docker
+    rootDir: shieldpulse_backend
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
