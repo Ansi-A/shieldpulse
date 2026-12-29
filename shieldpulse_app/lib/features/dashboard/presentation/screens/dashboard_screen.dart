@@ -1019,7 +1019,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                       encryptedMapControllerProvider.notifier,
                                     );
                                     if (mapState.isSharingLive) {
-                                      mapNotifier.stopLiveSharing();
+                                      // Never accidentally pause from Home;
+                                      // tapping Live refreshes your GPS fix.
+                                      _refreshMyOwnGps(context);
+                                    } else if (activeCircles.isEmpty) {
+                                      context.go('/circles');
                                     } else {
                                       mapNotifier.startLiveSharing();
                                     }
@@ -1027,13 +1031,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                             child: SpStatusPill(
                               label: mapState.isSharingLive
                                   ? 'Live'
-                                  : 'Private',
+                                  : (mapState.availability !=
+                                          LocationAvailability.ready
+                                      ? 'GPS Off'
+                                      : (activeCircles.isEmpty
+                                          ? 'Ready'
+                                          : 'Paused')),
                               icon: mapState.isSharingLive
                                   ? Icons.location_on_outlined
-                                  : Icons.lock_outline_rounded,
+                                  : (mapState.availability !=
+                                          LocationAvailability.ready
+                                      ? Icons.location_off_outlined
+                                      : Icons.pause_circle_outline_rounded),
                               tone: mapState.isSharingLive
                                   ? SpTone.safe
-                                  : SpTone.offline,
+                                  : (mapState.availability !=
+                                          LocationAvailability.ready
+                                      ? SpTone.attention
+                                      : SpTone.offline),
                             ),
                           ),
                         ),
@@ -1727,19 +1742,25 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final circleId = row.circleId ?? fallbackCircleId;
     if (circleId == null || circleId.isEmpty) return;
     SpHaptics.selection();
-    final err = await ref
+    final result = await ref
         .read(encryptedMapControllerProvider.notifier)
         .requestMemberLiveLocation(
           circleId: circleId,
           targetUserId: row.userId,
         );
     if (!context.mounted) return;
-    final suggestOfflineSms = err != null || !row.isLive;
-    final message = err != null
-        ? '$err Try Locate via Cellular instead.'
-        : (row.isLive
-            ? 'Refreshing live location for ${row.name}…'
-            : '${row.name} appears offline — try Locate via Cellular.');
+    final suggestOfflineSms = !result.isOk || !result.targetOnline;
+    final String message;
+    if (!result.isOk) {
+      message = '${result.errorMessage} Try Locate via Cellular instead.';
+    } else if (!result.targetOnline) {
+      message = '${row.name} appears offline — try Locate via Cellular.';
+    } else if (!result.targetSharing) {
+      message =
+          '${row.name} is online, but has location sharing paused right now.';
+    } else {
+      message = 'Refreshing live location for ${row.name}…';
+    }
     _showTimedSnackBar(
       context,
       message: message,

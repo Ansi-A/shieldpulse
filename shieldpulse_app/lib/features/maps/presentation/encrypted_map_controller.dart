@@ -154,6 +154,7 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
   final AdaptiveBatteryOptimizer _batteryOptimizer = AdaptiveBatteryOptimizer();
   int _stationaryStreak = 0;
   int _pollTickCount = 0;
+  Timer? _foregroundSyncTimer;
 
   @override
   EncryptedMapState build() {
@@ -189,6 +190,59 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
   /// Called by MainNavigationShell when app transitions foreground/background.
   void setAppForeground(bool isForeground) {
     _isAppInForeground = isForeground;
+    if (isForeground) {
+      _ensureForegroundSyncTimer();
+      if (_activeSyncedCircles().isNotEmpty) {
+        unawaited(refreshMemberLocations());
+        unawaited(_autoStartLiveSharingIfAllowed());
+      }
+    } else {
+      _foregroundSyncTimer?.cancel();
+      _foregroundSyncTimer = null;
+    }
+  }
+
+  void _ensureForegroundSyncTimer() {
+    if (!_isAppInForeground || _activeSyncedCircles().isEmpty) {
+      _foregroundSyncTimer?.cancel();
+      _foregroundSyncTimer = null;
+      return;
+    }
+    if (_foregroundSyncTimer != null) return;
+    _foregroundSyncTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) {
+        if (!_isAppInForeground || _activeSyncedCircles().isEmpty) {
+          _foregroundSyncTimer?.cancel();
+          _foregroundSyncTimer = null;
+          return;
+        }
+        unawaited(refreshMemberLocations());
+      },
+    );
+  }
+
+  /// Automatically enables live sharing whenever the user is in a synced
+  /// circle, has OS GPS permission ready, and has not explicitly paused it
+  /// in Settings.
+  Future<void> _autoStartLiveSharingIfAllowed() async {
+    if (state.isSharingLive || _isStartingLiveSharing) return;
+    final user = ref.read(authControllerProvider).user;
+    if (user == null || _activeSyncedCircles().isEmpty) return;
+
+    bool? savedPref;
+    try {
+      savedPref = await ref
+          .read(secureStorageProvider)
+          .readLiveSharingPreference(user.id);
+    } catch (_) {}
+    if (savedPref == false) return;
+
+    await checkGpsAvailability();
+    if (state.availability == LocationAvailability.ready &&
+        !state.isSharingLive) {
+      await startLiveSharing(persistPreference: false);
+    }
   }
 
   /// Dynamically boosts GPS sampling to 3s/2m during active SOS and restores
@@ -230,6 +284,8 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
 
   void _disposeAllStreams() {
     _stopTimersAndStreams();
+    _foregroundSyncTimer?.cancel();
+    _foregroundSyncTimer = null;
     _smsPingSub?.cancel();
     _smsPingSub = null;
   }
@@ -367,6 +423,7 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       selectedCircleId: targetId,
       activeTrip: restoredTrip,
     );
+    _ensureForegroundSyncTimer();
     await Future.wait([
       refreshMemberLocations(),
       refreshZonesAndAlerts(),
@@ -445,6 +502,7 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       clearError: true,
     );
 
+    _ensureForegroundSyncTimer();
     await Future.wait([
       refreshMemberLocations(),
       refreshZonesAndAlerts(),
@@ -466,10 +524,11 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
     }
 
     if (autoStartSharingIfPermitted) {
-      await checkGpsAvailability();
-      if (state.availability == LocationAvailability.ready) {
-        await startLiveSharing(persistPreference: true);
-      }
+      await _autoStartLiveSharingIfAllowed();
+    } else {
+      // Even when a caller didn't explicitly pass autoStartSharingIfPermitted,
+      // auto-enable live sharing as long as the user hasn't paused in Settings.
+      await _autoStartLiveSharingIfAllowed();
     }
   }
 
@@ -502,6 +561,9 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
         myRealFix: isCoarseRegression ? prev : reading.fix,
         clearError: true,
       );
+      if (!state.isSharingLive && _activeSyncedCircles().isNotEmpty) {
+        unawaited(_autoStartLiveSharingIfAllowed());
+      }
       return true;
     } catch (_) {
       state = state.copyWith(
@@ -911,55 +973,86 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
       _drivingAlertSentThisSession = false;
 
       final mlBundle = await _loadMlBundleSafely();
-      final initialReading = await gps.getCurrentFix();
-      final initialQuality = _gpsQualityPipeline.evaluate(
-        initialReading,
-        model: mlBundle?.gpsQualityModel,
-        enableMl: _isSmartLocationMlEnabled,
-      );
-      final initialEffectiveReading = GpsFixReading(
-        fix: initialQuality.effectiveFix,
-        speedMetersPerSecond: initialReading.speedMetersPerSecond,
-        speedAccuracyMetersPerSecond:
-            initialReading.speedAccuracyMetersPerSecond,
-        headingDegrees: initialReading.headingDegrees,
-        isMocked: initialReading.isMocked,
-      );
-      final motion = _classifyReading(initialEffectiveReading);
-      _seedZoneBaselines(initialQuality.effectiveFix);
-      _lastFixReceivedAt = DateTime.now().toUtc();
 
-      await _publishFixToAllSyncedCircles(
-        userId: user.id,
-        fix: initialQuality.effectiveFix,
-        speedMetersPerSecond: initialReading.speedMetersPerSecond,
-        headingDegrees: initialReading.headingDegrees,
-        travelMode: motion.mode,
-        speedKmh: motion.speedKmh,
-      );
-      _lastPublishAt = DateTime.now().toUtc();
-
+      // Flip to Live immediately once OS permission is ready so an indoor GPS
+      // timeout NEVER aborts the user back into Private/Paused mode.
       if (persistPreference) {
         unawaited(
           ref.read(secureStorageProvider).writeLiveSharingEnabled(user.id, true),
         );
       }
 
+      RealLocationFix? initialFix;
+      double? initialSpeedMps;
+      double? initialHeading;
+      TravelMode initialMotion = state.myTravelMode;
+      double? initialSpeedKmh = state.mySpeedKmh;
+      double? initialQualityProb = state.myGpsQualityProb;
+      bool? initialReliable = state.myGpsReliable;
+
+      try {
+        final initialReading = await gps.getCurrentFix();
+        final initialQuality = _gpsQualityPipeline.evaluate(
+          initialReading,
+          model: mlBundle?.gpsQualityModel,
+          enableMl: _isSmartLocationMlEnabled,
+        );
+        final initialEffectiveReading = GpsFixReading(
+          fix: initialQuality.effectiveFix,
+          speedMetersPerSecond: initialReading.speedMetersPerSecond,
+          speedAccuracyMetersPerSecond:
+              initialReading.speedAccuracyMetersPerSecond,
+          headingDegrees: initialReading.headingDegrees,
+          isMocked: initialReading.isMocked,
+        );
+        final motion = _classifyReading(initialEffectiveReading);
+        initialFix = initialQuality.effectiveFix;
+        initialSpeedMps = initialReading.speedMetersPerSecond;
+        initialHeading = initialReading.headingDegrees;
+        initialMotion = motion.mode;
+        initialSpeedKmh = motion.speedKmh;
+        initialQualityProb = initialQuality.qualityProbability;
+        initialReliable = initialQuality.isReliable;
+        _seedZoneBaselines(initialFix);
+        _lastFixReceivedAt = DateTime.now().toUtc();
+      } catch (_) {
+        // Indoor GPS lock timed out — fall back to last known fix if we have
+        // one and keep Live Sharing active while the GPS stream acquires lock.
+        initialFix = state.myRealFix;
+      }
+
       state = state.copyWith(
         availability: LocationAvailability.ready,
         isSharingLive: true,
         isBusy: false,
-        myRealFix: initialQuality.effectiveFix,
-        myGpsQualityProb: initialQuality.qualityProbability,
-        myGpsReliable: initialQuality.isReliable,
-        myTravelMode: motion.mode,
-        mySpeedKmh: motion.speedKmh,
+        myRealFix: initialFix ?? state.myRealFix,
+        myGpsQualityProb: initialQualityProb,
+        myGpsReliable: initialReliable,
+        myTravelMode: initialMotion,
+        mySpeedKmh: initialSpeedKmh,
         clearError: true,
       );
+
+      if (initialFix != null) {
+        try {
+          await _publishFixToAllSyncedCircles(
+            userId: user.id,
+            fix: initialFix,
+            speedMetersPerSecond: initialSpeedMps,
+            headingDegrees: initialHeading,
+            travelMode: initialMotion,
+            speedKmh: initialSpeedKmh,
+          );
+          _lastPublishAt = DateTime.now().toUtc();
+        } catch (_) {
+          // Stream will retry on next fix without dropping Live state.
+        }
+      }
 
       await refreshMemberLocations();
 
       _stopTimersAndStreams();
+      _ensureForegroundSyncTimer();
       final isSosActive = ref.read(safetyControllerProvider).isSosActive;
       final initialProfile = isSosActive
           ? GpsTrackingProfile.sos
@@ -1343,23 +1436,31 @@ class EncryptedMapController extends Notifier<EncryptedMapState> {
   }
 
   /// Requests an immediate on-demand encrypted GPS update from ONE specific
-  /// circle member (returns null on success, or an error string).
-  Future<String?> requestMemberLiveLocation({
+  /// circle member and also pulls the latest server snapshot immediately.
+  Future<LiveLocationPingResult> requestMemberLiveLocation({
     required String circleId,
     required String targetUserId,
   }) async {
+    unawaited(refreshMemberLocations());
     try {
-      await ref
+      return await ref
           .read(encryptedLocationRepositoryProvider)
           .requestMemberLiveLocation(
             circleId: circleId,
             targetUserId: targetUserId,
           );
-      return null;
     } on ApiException catch (e) {
-      return e.message;
+      return LiveLocationPingResult(
+        targetOnline: false,
+        targetSharing: false,
+        errorMessage: e.message,
+      );
     } catch (_) {
-      return 'Could not reach server for live GPS.';
+      return const LiveLocationPingResult(
+        targetOnline: false,
+        targetSharing: false,
+        errorMessage: 'Could not reach server for live GPS.',
+      );
     }
   }
 

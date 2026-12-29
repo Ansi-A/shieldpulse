@@ -40,6 +40,10 @@ class RealtimeHub:
         if not sockets:
             self._connections.pop(user_id, None)
 
+    def is_user_online(self, user_id: str) -> bool:
+        """Return True if the user currently has at least one active WebSocket."""
+        return bool(self._connections.get(user_id))
+
     def _schedule_broadcast(
         self,
         target_ids: list[str],

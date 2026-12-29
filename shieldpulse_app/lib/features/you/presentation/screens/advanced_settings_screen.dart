@@ -3,7 +3,6 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/hardware/device_hardware_service.dart';
-import '../../../../core/network/api_client.dart';
 import '../../../../core/network/realtime_sync_service.dart';
 import '../../../../core/preferences/app_preferences.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -18,11 +17,29 @@ import 'ai_sensor_lab_screen.dart';
 
 /// Power-user & diagnostic controls tucked cleanly out of main Settings so
 /// everyday users experience a calm, effortless interface.
-class AdvancedSettingsScreen extends ConsumerWidget {
+class AdvancedSettingsScreen extends ConsumerStatefulWidget {
   const AdvancedSettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AdvancedSettingsScreen> createState() =>
+      _AdvancedSettingsScreenState();
+}
+
+class _AdvancedSettingsScreenState
+    extends ConsumerState<AdvancedSettingsScreen> {
+  int _versionTapCount = 0;
+
+  void _handleVersionTap() {
+    _versionTapCount++;
+    if (_versionTapCount >= 7) {
+      _versionTapCount = 0;
+      SpHaptics.selection();
+      showServerUrlDialog(context, ref);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final user = ref.watch(authControllerProvider.select((s) => s.user));
     final syncStatus = ref.watch(realtimeSyncControllerProvider);
     final prefs = ref.watch(appPreferencesProvider);
@@ -32,7 +49,6 @@ class AdvancedSettingsScreen extends ConsumerWidget {
     final stealthPreferredStyle = ref.watch(
       stealthModeProvider.select((s) => s.preferredStyle),
     );
-    final serverUrl = ref.watch(apiBaseUrlProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -210,7 +226,7 @@ class AdvancedSettingsScreen extends ConsumerWidget {
           ),
 
           const SizedBox(height: 22),
-          const SpSectionHeader(title: 'Security & Server'),
+          const SpSectionHeader(title: 'Security & Connection'),
           const SizedBox(height: 8),
           SpSurfaceCard(
             padding: EdgeInsets.zero,
@@ -307,12 +323,11 @@ class AdvancedSettingsScreen extends ConsumerWidget {
                 const Divider(height: 1),
                 ListTile(
                   leading: const AdvancedSettingIcon(
-                    icon: Icons.dns_outlined,
+                    icon: Icons.verified_user_outlined,
                   ),
-                  title: const Text('Server address'),
-                  subtitle: Text(serverUrl),
-                  trailing: const Icon(Icons.edit_outlined, size: 20),
-                  onTap: () => showServerUrlDialog(context, ref),
+                  title: const Text('ShieldPulse'),
+                  subtitle: const Text('Version 1.0.0 • End-to-end encrypted'),
+                  onTap: _handleVersionTap,
                 ),
               ],
             ),

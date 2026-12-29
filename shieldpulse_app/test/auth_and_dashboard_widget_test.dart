@@ -570,7 +570,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Location & sharing'), findsOneWidget);
-    expect(find.text('Live location sharing'), findsOneWidget);
+    expect(find.text('Share location with circles'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('Preferences'),

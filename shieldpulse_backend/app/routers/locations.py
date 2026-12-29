@@ -311,18 +311,31 @@ def request_member_live_location(
         bypass_in_test=False,
     )
 
-    realtime_hub.broadcast_from_sync(
-        [target_user_id],
-        {
-            "type": "location.ping_requested",
-            "circle_id": circle_id,
-            "requester_user_id": current_user.id,
-            "requester_name": current_user.full_name,
-            "requested_at": _utc_now().isoformat(),
-        },
+    target_online = realtime_hub.is_user_online(target_user_id)
+    target_sharing = bool(
+        db.scalar(
+            select(EncryptedCircleLocation.id).where(
+                EncryptedCircleLocation.circle_id == circle_id,
+                EncryptedCircleLocation.user_id == target_user_id,
+            )
+        )
     )
+
+    if target_online:
+        realtime_hub.broadcast_from_sync(
+            [target_user_id],
+            {
+                "type": "location.ping_requested",
+                "circle_id": circle_id,
+                "requester_user_id": current_user.id,
+                "requester_name": current_user.full_name,
+                "requested_at": _utc_now().isoformat(),
+            },
+        )
     return {
         "status": "requested",
         "circle_id": circle_id,
         "target_user_id": target_user_id,
+        "target_online": target_online,
+        "target_sharing": target_sharing,
     }

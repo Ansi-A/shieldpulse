@@ -163,35 +163,35 @@ class YouScreen extends ConsumerWidget {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                ListTile(
-                  leading: AdvancedSettingIcon(
+                SwitchListTile(
+                  secondary: AdvancedSettingIcon(
                     icon: isSharingLive
                         ? Icons.location_on_outlined
                         : Icons.location_off_outlined,
                     tone: isSharingLive ? SpTone.safe : SpTone.offline,
                   ),
-                  title: const Text('Live location sharing'),
+                  title: const Text('Share location with circles'),
                   subtitle: Text(
                     isSharingLive
-                        ? 'Sharing live with your circles — tap to pause.'
-                        : 'Private — only you can see your map.',
+                        ? 'Live — sharing encrypted GPS with your circles.'
+                        : (syncedCount == 0
+                            ? 'Automatically turns on when you join a circle.'
+                            : 'Paused — toggle on to resume live sharing.'),
                   ),
-                  trailing: SpStatusPill(
-                    label: isSharingLive ? 'On' : 'Private',
-                    icon: isSharingLive
-                        ? Icons.location_on_outlined
-                        : Icons.lock_outline_rounded,
-                    tone: isSharingLive ? SpTone.safe : SpTone.offline,
-                  ),
-                  onTap: () async {
+                  value: isSharingLive,
+                  onChanged: (enabled) async {
                     SpHaptics.selection();
-                    if (isSharingLive) {
-                      await ref
-                          .read(encryptedMapControllerProvider.notifier)
-                          .stopLiveSharing();
-                      if (!context.mounted) return;
-                      final err =
-                          ref.read(encryptedMapControllerProvider).errorMessage;
+                    final notifier =
+                        ref.read(encryptedMapControllerProvider.notifier);
+                    if (enabled) {
+                      await notifier.startLiveSharing(persistPreference: true);
+                    } else {
+                      await notifier.stopLiveSharing(persistPreference: true);
+                    }
+                    if (!context.mounted) return;
+                    final err =
+                        ref.read(encryptedMapControllerProvider).errorMessage;
+                    if (err != null) {
                       final messenger = ScaffoldMessenger.of(context);
                       messenger.clearSnackBars();
                       messenger.showSnackBar(
@@ -199,13 +199,9 @@ class YouScreen extends ConsumerWidget {
                           behavior: SnackBarBehavior.floating,
                           dismissDirection: DismissDirection.horizontal,
                           duration: const Duration(seconds: 4),
-                          content: Text(
-                            err ?? 'Sharing paused — only you can see your map.',
-                          ),
+                          content: Text(err),
                         ),
                       );
-                    } else {
-                      context.go('/maps');
                     }
                   },
                 ),

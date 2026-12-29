@@ -233,15 +233,33 @@ class EncryptedLocationRepository {
 
   /// Requests an immediate on-demand encrypted GPS refresh from a single
   /// active circle member (bypasses their 45s stationary interval when online).
-  Future<void> requestMemberLiveLocation({
+  Future<LiveLocationPingResult> requestMemberLiveLocation({
     required String circleId,
     required String targetUserId,
   }) async {
-    await _apiClient.postJson(
+    final json = await _apiClient.postJson(
       '${AppConfig.apiV1Path}/circles/$circleId/members/$targetUserId/request-location',
       body: const <String, dynamic>{},
     );
+    return LiveLocationPingResult(
+      targetOnline: json['target_online'] as bool? ?? true,
+      targetSharing: json['target_sharing'] as bool? ?? true,
+    );
   }
+}
+
+class LiveLocationPingResult {
+  const LiveLocationPingResult({
+    required this.targetOnline,
+    required this.targetSharing,
+    this.errorMessage,
+  });
+
+  final bool targetOnline;
+  final bool targetSharing;
+  final String? errorMessage;
+
+  bool get isOk => errorMessage == null;
 }
 
 final encryptedLocationRepositoryProvider =

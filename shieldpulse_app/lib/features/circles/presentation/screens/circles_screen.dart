@@ -81,7 +81,10 @@ class CirclesScreen extends ConsumerWidget {
           await ref.read(circlesListControllerProvider.notifier).refresh();
           await ref
               .read(encryptedMapControllerProvider.notifier)
-              .syncAfterCircleChange(preferredCircleId: result.circle.id);
+              .syncAfterCircleChange(
+                preferredCircleId: result.circle.id,
+                autoStartSharingIfPermitted: true,
+              );
           if (!context.mounted) return;
           final messenger = ScaffoldMessenger.of(context);
           messenger.clearSnackBars();

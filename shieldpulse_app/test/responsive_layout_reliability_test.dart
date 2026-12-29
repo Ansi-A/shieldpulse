@@ -403,11 +403,11 @@ void main() {
             }
           }
 
-          // Land on Settings tab and verify Live location sharing renders cleanly
+          // Land on Settings tab and verify location sharing toggle renders cleanly
           await tester.tap(find.text('Settings').last);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 250));
-          expect(find.text('Live location sharing'), findsOneWidget);
+          expect(find.text('Share location with circles'), findsOneWidget);
         },
       );
     });

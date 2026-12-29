@@ -156,7 +156,7 @@ class RealtimeSyncController extends Notifier<RealtimeSyncStatus> {
 
       // 45s keepalive cuts cellular radio wakeups nearly in half while staying
       // safely inside NAT/Cloudflare idle windows (server idle timeout = 110s).
-      _pingTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      _pingTimer = Timer.periodic(const Duration(seconds: 20), (_) {
         if (_awaitingPong) {
           // Previous ping never received a pong — TCP socket is half-open.
           _scheduleReconnect();
